@@ -4283,13 +4283,8 @@ final class Backlog1202Tests: XCTestCase {
         let claim = Compare.savingsClaim(best: w.product, perBase: w.perBase, est: w.est, slug: w.slug, runnerUp: a.product, perBase: a.perBase, est: a.est, slug: a.slug)
         XCTAssertEqual(claim?.kind, "ahead")
         XCTAssertEqual(claim?.text, "Less than the next-best store, {store} (estimated price)")
-        // The search screen's rows carry the same flag, so its savings line and "≈ same" badges agree.
-        let out = Comparer.compute(query: "pie crust", results: results.mapValues { StoreResult(retailerId: $0[0].storeId, status: .ok, items: $0) },
-                                   history: [:], options: CompareOptions(), prefs: PricePrefs(), storeOrder: results.keys.sorted())
-        XCTAssertEqual(out.bestPerStore.prefix(2).map(\.product.storeId), ["woodmans", "aldi"])
-        XCTAssertEqual(out.bestPerStore.prefix(2).map(\.slug), [true, true])
-        let top = out.bestPerStore[0], next = out.bestPerStore[1]
-        XCTAssertFalse(Compare.isClose(winner: top.perBase!, top.product.priceBasis, top.est, to: next.perBase!, next.product.priceBasis, next.est, winnerSlug: top.slug, slug: next.slug))
+        // The search screen's rows (Comparer, not in the Linux build) are checked in
+        // SearchScreenGuardTests.testDEFECTSlugPricedRowsCarryTheirFlagToTheSavingsLineAndChart.
     }
 
     func testASlugFigureIsSaidInWordsFromOnePercentAndNeverAsANumber() {
