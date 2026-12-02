@@ -615,13 +615,26 @@ function statedPackages(name, url) {
   if (/\btwin[\s-]?pack\b|\btwo[\s-]?pack\b/i.test(text)) out.add(2);
   return out;
 }
-export function listingPack(size, packText, { name = '', url = '' } = {}) {
+// A warehouse club's butter is the one place the line is taken without a package word: a club sells
+// butter by the case of pound boxes, and its listing states one box. Sam's "Member's Mark Unsalted
+// Sweet Cream Butter", stated "16 oz" at $12.37 with the line "4 x 16 oz" (".../daily-chef-sweet-
+// cream-butter", no weight in the slug for clubButterPack to read), was left in conflict, and in the
+// 15 ZIPs where Sam's has no "-4-lb" listing its butter was a Kerrygold pack at $8.60-$9.50/lb: King
+// Soopers' $3.79 led Cheyenne where Sam's is $3.09/lb. Only a box of about a pound, and at most
+// CLUB_BUTTER_BOXES_MAX of them: a line over one stick is as often wrong as right (Sam's "4 x 4 oz" on
+// a $11.64 pack that is 16 sticks). Outside the butter aisle a club's line is not safe either way:
+// BJ's "3 x 64 oz" on a 4 lb tray of ground turkey, Sam's "2 x 80 oz" on two 40 oz jars of peanut
+// butter and "6 x 30 lb" on one case of fries would each be a price too cheap. Every club butter row
+// of this shape in the cache is Sam's Member's Mark at four boxes (five listings, $2.57-$3.09/lb) or
+// BJ's Land O Lakes at three ($4.86-$5.10/lb). Measured 22 Nov 2026.
+const clubButterLine = (size, n, category) => BUTTER_CATEGORY_RE.test(String(category || '').trim()) && size.dim === 'weight' && size.base >= 15.5 && size.base <= 16.5 && n <= CLUB_BUTTER_BOXES_MAX;
+export function listingPack(size, packText, { name = '', url = '', club = false, category = '' } = {}) {
   const m = PACK_TEXT_RE.exec(String(packText || ''));
   if (!m || !size || size.perWeight || size.count > 1 || (size.dim !== 'weight' && size.dim !== 'volume') || !(size.base > 0)) return null;
   const n = +m[1];
   const unit = parseSize(`${m[2]} ${m[3]}`);
   if (!(n >= 2) || !unit || unit.dim !== size.dim || Math.abs(unit.base - size.base) > 0.02 * size.base) return null;
-  if (statedPackages(name, url).has(n)) return { size: { ...size, base: Math.round(n * size.base * 10000) / 10000, count: n, packFromListing: true } };
+  if (statedPackages(name, url).has(n) || (club && clubButterLine(size, n, category))) return { size: { ...size, base: Math.round(n * size.base * 10000) / 10000, count: n, packFromListing: true } };
   return { conflict: { text: formatSize(size), name: `${n} × ${formatSize(size)}` } };
 }
 
@@ -680,7 +693,7 @@ export function makeProduct(f) {
   const clubPack = club ? clubButterPack(size, f) : null;
   if (clubPack) size = clubPack;
   // Instacart's own unit line may say the price buys several of this size (listingPack).
-  const listed = listingPack(size, f.packText, { name, url: f.url });
+  const listed = listingPack(size, f.packText, { name, url: f.url, club, category: f.category });
   if (listed?.size) size = listed.size;
   size = coerceLiquid(size, `${name} ${f.category || ''}`, name);
   size = coerceSolid(size, `${name} ${f.category || ''}`, name);

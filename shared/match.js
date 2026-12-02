@@ -641,6 +641,13 @@ function wholeBirdImplied(nameNorm) {
 // "Shady Brook Farms Frozen Whole Turkey", $0.84/lb, was Newark's best fresh turkey, where a fresh bird
 // costs $2-3 (the Thanksgiving core list, 3 Nov).
 const FROZEN_RE = /\bfrozen\b/;
+// Kroger's "Tender & Juicy" is its frozen bird, whatever the aisle says: "Kroger® Tender & Juicy Premium
+// Young Turkey (20-24 lbs)" is filed under Frozen Whole Turkey at Dillons, King Soopers, QFC and Ralphs
+// and under plain Whole Turkey at Fred Meyer, where at $0.99/lb, the price of its frozen birds, it was
+// the best "fresh turkey" in Seattle, Boise and Portland (Fred Meyer's fresh birds are $1.59/lb; the
+// Thanksgiving core list, 22 Nov 2026). Kroger's own line only: Butterball prints the same words on
+// fresh birds.
+const KROGER_FROZEN_BIRD_RE = /\bkroger\b.*\btender (?:and |n )?juicy\b.*\bturkeys?\b/;
 const TURKEY_DISH_AISLE_RE = /\b(?:prepared|sandwich(?:es)?|wraps?|meals?|entrees?|dinners?|salads?|seasonings?|spices?|herbs?)\b/;
 // ...nor turnover and empanada discs: Price Rite's "Kikuet Plantillas Turnover Shells" (Frozen Pie
 // Crusts) was Providence's best pie crust and the runner-up behind Hartford's "50% less" claim.
@@ -1004,7 +1011,7 @@ export function relevance(query, product, opts = {}) {
   // Whipped cream is not heavy cream: Trader Joe's "Sweetened Whipped Heavy Cream", a 13 oz can, answered
   // Dallas's heavy cream. Heavy WHIPPING cream is heavy cream.
   if (head === 'cream' && /\bwhipped\b/.test(nameNorm) && !/\bwhipped\b/.test(normalize(query))) mult *= 0.2;
-  if (/\bfresh\b/.test(normalize(query)) && !FROZEN_RE.test(normalize(query)) && (FROZEN_RE.test(nameNorm) || FROZEN_RE.test(normalize(product.category || '')))) mult *= 0.3;
+  if (/\bfresh\b/.test(normalize(query)) && !FROZEN_RE.test(normalize(query)) && (FROZEN_RE.test(nameNorm) || FROZEN_RE.test(normalize(product.category || '')) || KROGER_FROZEN_BIRD_RE.test(nameNorm))) mult *= 0.3;
   if (/\bsweet potato/.test(normalize(query)) && /\b(?:russet|yukon|red potato|gold potato|white potato)/.test(nameNorm)) mult *= 0.2;
   // Cane, raw and turbinado sugar, piloncillo and jaggery are filed under Brown Sugars and are not
   // brown sugar: "Zulka Sugar, Pure Cane" was Miami's runner-up, named in the claim (19 Nov 2026).

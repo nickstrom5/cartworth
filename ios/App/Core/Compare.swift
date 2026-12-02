@@ -17,18 +17,19 @@ enum Compare {
         usesMember(p, prefs) ? (p.memberPrice ?? p.price) : p.price
     }
 
-    /// Per-base-unit price in `dim`, honoring membership preferences.
-    static func unitFor(_ p: Product, dim: Dim, prefs: PricePrefs) -> (perBase: Double, est: Bool, member: Bool)? {
+    /// Per-base-unit price in `dim`, honoring membership preferences. `slug` marks a figure read from
+    /// the listing's slug: badged "est.", but not a rough estimate (see `relation`).
+    static func unitFor(_ p: Product, dim: Dim, prefs: PricePrefs) -> (perBase: Double, est: Bool, member: Bool, slug: Bool)? {
         guard let u = p.unitPrice(dim) else { return nil }
         if usesMember(p, prefs), let mu = p.memberUnit, dim == p.dim {
-            return (mu, u.est, true)
+            return (mu, u.est, true, false)
         }
         // A figure read from the slug is the shelf price over the slug's size; the member price the row
         // shows scales it the same way. Mirrors unitFor in shared/compare.js.
         if u.slug == true, usesMember(p, prefs), let mp = p.memberPrice, p.price > 0 {
-            return (u.perBase * (mp / p.price), u.est, true)
+            return (u.perBase * (mp / p.price), u.est, true, true)
         }
-        return (u.perBase, u.est, false)
+        return (u.perBase, u.est, false, u.slug == true)
     }
 
     /// Dimension most relevant items can be compared in.
@@ -95,6 +96,8 @@ enum Compare {
         var est: Bool
         var member: Bool
         var score: Double
+        /// The figure was read from the listing's slug (`unitFor`): "est." without an estimate's spread.
+        var slug = false
     }
 
     /// How far a unit price may sit from its peers before we refuse to treat it as comparable.
@@ -234,7 +237,61 @@ enum Compare {
             }
         }
         flagSizeOutliers(&items, priced: priced, dim: dim)
+        flagLoneBargains(&items, priced: priced, dim: dim, prefs: prefs)
         return items
+    }
+
+    /// A package price alone on BOTH shelves: far under everything else its own store sells for the
+    /// search, and far under every other store's cheapest. Kroger's "Celery Sticks", stated "1 lb",
+    /// was 29c in Detroit and 39c in Indianapolis where the same store's next celery is $2.99/lb and
+    /// the next store's 95c; Save-A-Lot's "White Onion", stated "3 lb", was 43c in Columbus beside
+    /// its own $2.19-$3.62 bags (22 Nov 2026): a piece's price on a catalogue weight, which the ratio
+    /// flags cannot see. A store's cheapest unflagged row is unconfirmed when it is a package (not a
+    /// price per pound, not an estimate), shows no markdown (sale flag, regular price above it, card
+    /// price in use), is at most `loneOwn` of the cheapest of at least `loneOwnMin` other products of
+    /// its own store, and at most `loneOthers` of the cheapest of at least `loneStoresMin` other
+    /// stores. Weight and volume only. Port of `flagLoneBargains` in shared/compare.js.
+    static let loneOwn = 0.3
+    static let loneOthers = 0.6
+    static let loneOwnMin = 4
+    static let loneStoresMin = 3
+    private static func markedDown(_ p: Product, _ prefs: PricePrefs) -> Bool {
+        if p.onSale == true { return true }
+        if let r = p.regularPrice, r > 0, r > effectivePrice(p, prefs) + 0.004 { return true }
+        return usesMember(p, prefs)
+    }
+    static func flagLoneBargains(_ items: inout [Product], priced: [(Int, Double)], dim: Dim, prefs: PricePrefs) {
+        guard dim != .count else { return }
+        // The rows still eligible, by store, in the order they came (the first of equal prices wins).
+        var order: [String] = []
+        var byStore: [String: [(Int, Double)]] = [:]
+        for (idx, perBase) in priced {
+            let p = items[idx]
+            guard p.implausible == nil, p.sizeConflict == nil, !p.storeId.isEmpty else { continue }
+            if byStore[p.storeId] == nil { order.append(p.storeId); byStore[p.storeId] = [] }
+            byStore[p.storeId]!.append((idx, perBase))
+        }
+        guard order.count >= loneStoresMin + 1 else { return }
+        var cheapest: [String: (Int, Double)] = [:]
+        for id in order {
+            var c = byStore[id]![0]
+            for x in byStore[id]!.dropFirst() where x.1 < c.1 { c = x }
+            cheapest[id] = c
+        }
+        var lone: [(idx: Int, perBase: Double, typical: Double)] = []
+        for id in order {
+            let (ci, cb) = cheapest[id]!
+            let c = items[ci]
+            if c.soldBy == .lb || c.sizeSource == "perLb" || unitFor(c, dim: dim, prefs: prefs)?.est == true || markedDown(c, prefs) { continue }
+            let own = byStore[id]!.filter { $0.0 != ci && plainName(items[$0.0].name) != plainName(c.name) }.map(\.1)
+            guard own.count >= loneOwnMin, let ownMin = own.min(), cb <= loneOwn * ownMin else { continue }
+            let others = order.filter { $0 != id }.map { cheapest[$0]!.1 }
+            guard let othersMin = others.min(), cb <= loneOthers * othersMin, let typical = medianOf(own) else { continue }
+            lone.append((ci, cb, typical))
+        }
+        for l in lone {
+            items[l.idx].implausible = ImplausiblePrice(ratio: (l.perBase / l.typical * 10).rounded() / 10, median: l.typical, direction: "low", unconfirmed: true, lone: true)
+        }
     }
 
     /// The one population plausibility is judged against, on every screen and both platforms:
@@ -292,7 +349,7 @@ enum Compare {
                 guard headlineEligible(s.product, score: s.score, answerFloor: minScore) else { continue }
                 guard let u = unitFor(s.product, dim: d, prefs: prefs) else { continue }
                 if best == nil || u.perBase < best!.perBase - 1e-9 || (abs(u.perBase - best!.perBase) < 1e-9 && s.score > best!.score) {
-                    best = Best(product: s.product, perBase: u.perBase, est: u.est, member: u.member, score: s.score)
+                    best = Best(product: s.product, perBase: u.perBase, est: u.est, member: u.member, score: s.score, slug: u.slug)
                 }
             }
             if let best { out[storeId] = best }
@@ -398,7 +455,10 @@ enum Compare {
     ///   - never against a flagged price (implausible or sizeConflict), on either side -> nil;
     ///   - an exact saving only between two prices of the SAME basis, neither estimated, >= 1%;
     ///   - across bases (or with an estimate) no number: "ahead" if the winner is cheaper even
-    ///     at the far edge of each basis's spread, otherwise "close" and no saving claimed.
+    ///     at the far edge of each basis's spread, otherwise "close" and no saving claimed;
+    ///   - a figure read from a listing's slug is an estimate in name only: no number is quoted for
+    ///     it, but it carries no estimate spread. Against a price of the same basis it is "ahead"
+    ///     from 1%, as two stated prices would be "exact", and "close" under that.
     /// `text` carries three placeholders the UI fills: {amount} (diffPerBase in the display unit,
     /// via `Money.unit`), {unit} (the display unit's label), {store} (the runner-up's short name).
     struct SavingsClaim: Hashable {
@@ -410,18 +470,28 @@ enum Compare {
         var text: String
     }
 
-    private static func spread(_ b: PriceBasis, est: Bool) -> (below: Double, above: Double) {
+    /// `rough` is a typical-weight estimate. A figure read from a listing's slug is badged "est." too,
+    /// but it is the listing's own size (right, or far out and flagged by `flagSlugFigures`), never
+    /// 30% out, so it carries no estimate spread: given one, Woodman's 7.93¢/oz pie crusts were
+    /// "about the same" as ALDI's 13.3¢ (Chicago, 22 Nov 2026). Mirrors claimSide's `rough`.
+    private static func spread(_ b: PriceBasis, rough: Bool) -> (below: Double, above: Double) {
         let s = basisSpread(b)
-        return (max(s.below, est ? estSpread : 0), max(s.above, est ? estSpread : 0))
+        return (max(s.below, rough ? estSpread : 0), max(s.above, rough ? estSpread : 0))
     }
 
     /// How the dearer of two prices relates to the cheaper: "exact", "ahead", "close", or nil when
     /// `b` is not dearer. One rule for the savings line and for `standings`. Port of `relation` in
     /// shared/compare.js.
-    private static func relation(_ a: Double, _ aBasis: PriceBasis, _ aEst: Bool, _ b: Double, _ bBasis: PriceBasis, _ bEst: Bool) -> String? {
+    private static func relation(_ a: Double, _ aBasis: PriceBasis, _ aEst: Bool, _ b: Double, _ bBasis: PriceBasis, _ bEst: Bool, aSlug: Bool = false, bSlug: Bool = false) -> String? {
         guard a > 0, b > a else { return nil }
-        if aBasis == bBasis && !aEst && !bEst { return Int(((1 - a / b) * 100).rounded()) >= 1 ? "exact" : nil }
-        return a * (1 + spread(aBasis, est: aEst).above) < b * (1 - spread(bBasis, est: bEst).below) ? "ahead" : "close"
+        let aRough = aEst && !aSlug, bRough = bEst && !bSlug
+        if aBasis == bBasis && !aRough && !bRough {
+            let pct = Int(((1 - a / b) * 100).rounded())
+            if !aEst && !bEst { return pct >= 1 ? "exact" : nil }
+            // A slug figure on either side: the same comparison, said without a number.
+            return pct >= 1 ? "ahead" : "close"
+        }
+        return a * (1 + spread(aBasis, rough: aRough).above) < b * (1 - spread(bBasis, rough: bRough).below) ? "ahead" : "close"
     }
 
     private static func bothWord(_ b: PriceBasis) -> String? {
@@ -432,9 +502,9 @@ enum Compare {
         }
     }
 
-    static func savingsClaim(best: Product, perBase a: Double, est aEst: Bool, runnerUp: Product, perBase b: Double, est bEst: Bool) -> SavingsClaim? {
+    static func savingsClaim(best: Product, perBase a: Double, est aEst: Bool, slug aSlug: Bool = false, runnerUp: Product, perBase b: Double, est bEst: Bool, slug bSlug: Bool = false) -> SavingsClaim? {
         if best.implausible != nil || best.sizeConflict != nil || runnerUp.implausible != nil || runnerUp.sizeConflict != nil { return nil }
-        guard let rel = relation(a, best.priceBasis, aEst, b, runnerUp.priceBasis, bEst) else { return nil }
+        guard let rel = relation(a, best.priceBasis, aEst, b, runnerUp.priceBasis, bEst, aSlug: aSlug, bSlug: bSlug) else { return nil }
         let qualifier = bEst ? "estimated price" : basisWord(runnerUp.priceBasis)
         if rel == "exact" {
             let pct = Int(((1 - a / b) * 100).rounded())
@@ -461,6 +531,8 @@ enum Compare {
         var high: Double
         /// "best", "close" or "dearer".
         var verdict: String
+        /// The figure was read from the listing's slug: `est` without an estimate's spread.
+        var slug = false
     }
 
     /// Equal unit prices: shelf before online before chain-wide, exact before estimated. Mirrors
@@ -489,8 +561,8 @@ enum Compare {
     /// True when a store's price is within the price-basis margin of the winner's: the savings line
     /// could not call it dearer, so no chart may draw it as beaten. `standings`' rule, for callers
     /// that hold rows rather than `Best` entries.
-    static func isClose(winner a: Double, _ aBasis: PriceBasis, _ aEst: Bool, to b: Double, _ bBasis: PriceBasis, _ bEst: Bool) -> Bool {
-        let rel = relation(a, aBasis, aEst, b, bBasis, bEst)
+    static func isClose(winner a: Double, _ aBasis: PriceBasis, _ aEst: Bool, to b: Double, _ bBasis: PriceBasis, _ bEst: Bool, winnerSlug: Bool = false, slug: Bool = false) -> Bool {
+        let rel = relation(a, aBasis, aEst, b, bBasis, bEst, aSlug: winnerSlug, bSlug: slug)
         return !(rel == "exact" || rel == "ahead")
     }
 
@@ -505,8 +577,8 @@ enum Compare {
     static func standings(_ stores: [String: Best]) -> [Standing] {
         var rows: [Standing] = stores.compactMap { id, b in
             guard b.perBase > 0 else { return nil }
-            let sp = spread(b.product.priceBasis, est: b.est)
-            return Standing(storeId: id, perBase: b.perBase, basis: b.product.priceBasis, est: b.est, low: b.perBase * (1 - sp.below), high: b.perBase * (1 + sp.above), verdict: "dearer")
+            let sp = spread(b.product.priceBasis, rough: b.est && !b.slug)
+            return Standing(storeId: id, perBase: b.perBase, basis: b.product.priceBasis, est: b.est, low: b.perBase * (1 - sp.below), high: b.perBase * (1 + sp.above), verdict: "dearer", slug: b.slug)
         }
         rows.sort { $0.perBase != $1.perBase ? $0.perBase < $1.perBase : tieBreak($0.basis, $0.est, $1.basis, $1.est) ?? ($0.storeId < $1.storeId) }
         guard !rows.isEmpty else { return rows }
@@ -515,7 +587,7 @@ enum Compare {
         let w = rows[ai]
         for i in rows.indices.dropFirst() {
             if i == ai { rows[i].verdict = "close"; continue }
-            let rel = relation(w.perBase, w.basis, w.est, rows[i].perBase, rows[i].basis, rows[i].est)
+            let rel = relation(w.perBase, w.basis, w.est, rows[i].perBase, rows[i].basis, rows[i].est, aSlug: w.slug, bSlug: rows[i].slug)
             rows[i].verdict = rel == "exact" || rel == "ahead" ? "dearer" : "close"
         }
         return rows

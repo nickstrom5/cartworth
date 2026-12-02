@@ -580,7 +580,7 @@ struct HeroBestCard: View {
     /// and nothing at all against a flagged price.
     private var savingsLine: String? {
         guard let r = runnerUp, let a = row.perBase, let b = r.perBase,
-              let claim = Compare.savingsClaim(best: row.product, perBase: a, est: row.est, runnerUp: r.product, perBase: b, est: r.est)
+              let claim = Compare.savingsClaim(best: row.product, perBase: a, est: row.est, slug: row.slug, runnerUp: r.product, perBase: b, est: r.est, slug: r.slug)
         else { return nil }
         return claim.text
             .replacingOccurrences(of: "{amount}", with: claim.diffPerBase.map { Money.unit($0, unit) } ?? "")

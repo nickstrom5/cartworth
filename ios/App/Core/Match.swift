@@ -438,6 +438,10 @@ enum Match {
     /// "fresh" is a stop word, but "fresh turkey" is not a frozen one: a $0.84/lb frozen bird was
     /// Newark's best fresh turkey (the Thanksgiving core list). Port of FROZEN_RE.
     private static let frozenRx = Rx("\\bfrozen\\b")
+    /// Kroger's "Tender & Juicy" is its frozen bird whatever the aisle says: filed under plain Whole
+    /// Turkey at Fred Meyer, at $0.99/lb it was the best "fresh turkey" in Seattle, Boise and Portland
+    /// (22 Nov 2026). Kroger's own line only. Port of KROGER_FROZEN_BIRD_RE.
+    private static let krogerFrozenBirdRx = Rx("\\bkroger\\b.*\\btender (?:and |n )?juicy\\b.*\\bturkeys?\\b")
     /// Port of PREPARED_AISLE_RE.
     private static let preparedAisleRx = Rx("\\b(?:meals?|entrees?|dinners?|desserts?|bakery|pastr(?:y|ies)|dumplings?|snacks?|sides|prepared (?!produce|vegetables?|veggies|fruits?))\\b")
     private static let heavyRx = Rx("\\bheavy\\b")
@@ -827,7 +831,7 @@ enum Match {
         if nutHeadRx.test(head) && inShellRx.test(nameNorm) && !inShellRx.test(normalize(query)) { mult *= 0.3 }
         // Whipped cream is not heavy cream ("Sweetened Whipped Heavy Cream", Dallas). Port of shared/match.js.
         if head == "cream" && whippedRx.test(nameNorm) && !whippedRx.test(normalize(query)) { mult *= 0.2 }
-        if freshRx.test(normalize(query)) && !frozenRx.test(normalize(query)) && (frozenRx.test(nameNorm) || frozenRx.test(normalize(category ?? ""))) { mult *= 0.3 }
+        if freshRx.test(normalize(query)) && !frozenRx.test(normalize(query)) && (frozenRx.test(nameNorm) || frozenRx.test(normalize(category ?? "")) || krogerFrozenBirdRx.test(nameNorm)) { mult *= 0.3 }
         if sweetPotatoRx.test(normalize(query)) && otherPotatoRx.test(nameNorm) { mult *= 0.2 }
         // Cane, raw and turbinado sugar, piloncillo and jaggery are filed under Brown Sugars and are not brown
         // sugar: "Zulka Sugar, Pure Cane" was Miami's runner-up (19 Nov 2026). Port of shared/match.js.

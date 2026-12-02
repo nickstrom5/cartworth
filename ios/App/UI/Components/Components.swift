@@ -706,7 +706,7 @@ struct BestPerStoreChart: View {
         if i == ai { return (true, source) }
         let w = rows[ai]
         guard let a = w.perBase, let b = r.perBase else { return (false, source) }
-        return (Compare.isClose(winner: a, w.product.priceBasis, w.est, to: b, r.product.priceBasis, r.est), source)
+        return (Compare.isClose(winner: a, w.product.priceBasis, w.est, to: b, r.product.priceBasis, r.est, winnerSlug: w.slug, slug: r.slug), source)
     }
 
     @ViewBuilder private func tagBadges(_ i: Int) -> some View {

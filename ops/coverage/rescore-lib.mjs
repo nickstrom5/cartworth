@@ -18,10 +18,13 @@ export const perShow = (perBase, dim, q) => {
   return `${money(perBase * DISPLAY_UNITS[unit].factor)}/${unit}`;
 };
 
+// Instacart's pack line ("4 x 16 oz") is not cached, but a row it put in conflict keeps what it said
+// ("4 × 16 oz" as the conflict's name), so the line is handed back to makeProduct as the app would.
+const packLineOf = (c) => { const m = /^(\d+) × (.+)$/.exec(c?.name || ''); return m ? `${m[1]} x ${m[2]}` : null; };
 /** The adapter's input to makeProduct, rebuilt from its output. */
 export const feedOf = (p) => ({
   locationId: p.locationId, storeId: p.storeId, id: p.id, name: p.name, brand: p.brand, sizeText: p.sizeText,
-  packText: null, listedUnit: null, price: p.price, regularPrice: p.regularPrice, memberPrice: p.memberPrice,
+  packText: packLineOf(p.sizeConflict), listedUnit: null, price: p.price, regularPrice: p.regularPrice, memberPrice: p.memberPrice,
   memberLabel: p.memberLabel, soldBy: p.soldBy,
   estEach: p.soldBy === 'lb' && p.unit?.count?.est ? p.unit.count.perBase : undefined,
   estPkg: p.estPkg, onSale: p.onSale, promo: p.promo, saleEnds: p.saleEnds, image: null, url: p.url, stock: p.stock,
