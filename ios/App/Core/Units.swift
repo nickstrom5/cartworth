@@ -249,7 +249,9 @@ enum Units {
     private static let containerInNameRx = Rx("\\b(?:cups|pouches|portions|packets|cans|bottles|jars|tubs|cartons|containers|boxes|bars|pods|sticks|packs|bags|cartridges|k-cups)\\b", caseInsensitive: true)
     private static let nameSizeRx = Rx("(\\d+\\s*(?:x|pk|pack|ct)?\\s*(?:/|x|-)?\\s*)?\(num)\\s*(\(unitPattern))\\b")
     private static let adjectiveRx = Rx("(\\d)\\s+(?:double|triple|mega|huge|giant|super|jumbo|family(?:\\s+size)?|big|regular|large|xl)\\s+(?=[a-z])")
-    private static let perWeightRx = Rx("^(?:priced\\s+)?per\\s+(lb|pound|kg)\\b")
+    /// "1 per lb" is how Stop & Shop, Giant and Martin's state a price per pound on a row sold "each"
+    /// (22 Nov 2026). Mirrors parseSize in shared/units.js.
+    private static let perWeightRx = Rx("^(?:1\\s+)?(?:priced\\s+)?per\\s+(lb|pound|kg)\\b")
     private static let slashLbRx = Rx("^(?:avg\\.?\\s*)?/\\s*lb$")
     private static let eachRx = Rx("^(?:1\\s+)?each$|^ea\\.?$|^1\\s*ea\\.?$")
     private static let bareVolumeRx = Rx("^(?:qt|quart|pt|pint|gal|gallon)\\.?$")

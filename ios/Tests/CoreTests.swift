@@ -4240,3 +4240,251 @@ final class BacklogReviewTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(s("green beans", "String Beans with Garlic", "Green Beans"), Match.relevant)
     }
 }
+
+/// QA round of 22 Nov - 2 Dec 2026: what the live site and a fresh run of the Thanksgiving core list
+/// showed, and the backlog reports verified against the cached answers. Mirrors
+/// test/qa-backlog-2026-12-02.test.js.
+final class Backlog1202Tests: XCTestCase {
+    private var seq = 0
+    private func row(_ store: String, _ name: String, _ size: String, _ price: Double, basis: PriceBasis = .shelf, url: String? = nil, category: String? = nil) -> Product {
+        seq += 1
+        return ProductFactory.make(ProductInput(storeId: store, id: "\(seq)", name: name, sizeText: size, price: price, url: url.flatMap { URL(string: $0) }, category: category, priceBasis: basis))!
+    }
+    /// One side of a claim: the price per base unit, its basis, and whether it is an estimate and a slug figure.
+    private struct Side { var perBase: Double; var basis: PriceBasis = .shelf; var est = false; var slug = false }
+    private func kind(_ a: Side, _ b: Side) -> String? {
+        let p = row("a", "Pie Crusts", "16 oz", 1, basis: a.basis), q = row("b", "Pie Crusts", "16 oz", 1, basis: b.basis)
+        return Compare.savingsClaim(best: p, perBase: a.perBase, est: a.est, slug: a.slug, runnerUp: q, perBase: b.perBase, est: b.est, slug: b.slug)?.kind
+    }
+    private func slugFigure(_ v: Double, _ basis: PriceBasis = .shelf) -> Side { Side(perBase: v, basis: basis, est: true, slug: true) }
+
+    // MARK: a figure read from a listing's slug is "est.", not a rough estimate
+
+    /// app.cartworth.app, ZIP 60618, "pie crust", 22 Nov 2026: Woodman's 7.93¢/oz est. was "About the
+    /// same as ALDI (estimated price), so no saving is claimed", and ALDI's 13.3¢ row was "≈ same".
+    func testTwoSlugPricedPieCrustsFortyPercentApartAreNotAboutTheSame() {
+        let results: [String: [Product]] = [
+            "woodmans": [row("woodmans", "Food Club 9 Inch Regular Pie Crusts", "2 each", 1.19, url: "https://shopwoodmans.com/store/woodmans-food-markets/products/34114300-food-club-frozen-pie-shells-15-oz")],
+            "aldi": [row("aldi", "Bake House Creations Pie Crusts - 2 Count", "2 ct", 1.88, url: "https://www.aldi.us/store/aldi/products/31794298-bake-house-creations-pie-crust-14-1-oz")],
+            "traderjoes": [row("traderjoes", "Pie Crusts", "22 oz", 4.49)],
+            "marianos": [row("marianos", "Kroger Pie Crusts", "14.1 oz", 2.45, basis: .online)],
+            "jewelosco": [row("jewelosco", "Pillsbury Refrigerated Pie Crusts", "14.1 oz", 4.13, basis: .online)],
+        ]
+        let best = Compare.bestPerStore(query: "pie crust", results: results)
+        XCTAssertEqual(best.dim, .weight)
+        let rows = Compare.standings(best.stores)
+        XCTAssertEqual(rows.prefix(2).map(\.storeId), ["woodmans", "aldi"])
+        XCTAssertEqual(rows.prefix(2).map(\.verdict), ["best", "dearer"])
+        // No spread is drawn around a slug figure either.
+        XCTAssertEqual(rows[0].low, rows[0].perBase)
+        XCTAssertEqual(rows[0].high, rows[0].perBase)
+        guard let w = best.stores["woodmans"], let a = best.stores["aldi"] else { return XCTFail("no pick") }
+        XCTAssertTrue(w.est && w.slug && a.est && a.slug)
+        let claim = Compare.savingsClaim(best: w.product, perBase: w.perBase, est: w.est, slug: w.slug, runnerUp: a.product, perBase: a.perBase, est: a.est, slug: a.slug)
+        XCTAssertEqual(claim?.kind, "ahead")
+        XCTAssertEqual(claim?.text, "Less than the next-best store, {store} (estimated price)")
+        // The search screen's rows (Comparer, not in the Linux build) are checked in
+        // SearchScreenGuardTests.testDEFECTSlugPricedRowsCarryTheirFlagToTheSavingsLineAndChart.
+    }
+
+    func testASlugFigureIsSaidInWordsFromOnePercentAndNeverAsANumber() {
+        // Same basis: as two stated prices would be "exact", without the figure.
+        let p = row("walmart", "Pie Crusts", "16 oz", 1), q = row("traderjoes", "Pie Crusts", "22 oz", 1)
+        let c = Compare.savingsClaim(best: p, perBase: 1.36 / 16, est: true, slug: true, runnerUp: q, perBase: 3.27 / 16, est: false)
+        XCTAssertEqual(c?.kind, "ahead")
+        XCTAssertEqual(c?.text, "Less than the next-best store, {store} (shelf price)")
+        XCTAssertNil(c?.pct)
+        // Under 1% the two are the same price.
+        XCTAssertEqual(kind(slugFigure(0.1), slugFigure(0.1004)), "close")
+        // Across bases only the basis's own spread counts.
+        XCTAssertEqual(kind(slugFigure(2.13 / 16), Side(perBase: 2.99 / 16, basis: .online)), "ahead")
+        XCTAssertEqual(kind(slugFigure(2.13 / 16), Side(perBase: 2.45 / 16, basis: .online)), "close")
+        XCTAssertEqual(kind(slugFigure(0.0875, .national), slugFigure(0.14, .online)), "ahead")
+        XCTAssertEqual(kind(slugFigure(0.0875, .national), slugFigure(0.12, .online)), "close")
+    }
+
+    func testATypicalWeightEstimateKeepsItsThirtyPercent() {
+        XCTAssertEqual(kind(Side(perBase: 0.8 / 16), Side(perBase: 1.1 / 16, est: true)), "close")
+        XCTAssertEqual(kind(Side(perBase: 0.8 / 16, est: true), Side(perBase: 1.1 / 16, est: true)), "close")
+        XCTAssertEqual(kind(Side(perBase: 0.5 / 16), Side(perBase: 1.1 / 16, est: true)), "ahead")
+        XCTAssertEqual(kind(Side(perBase: 0.25), Side(perBase: 0.3)), "exact")
+        XCTAssertTrue(Compare.isClose(winner: 0.05, .shelf, false, to: 0.06875, .shelf, true))
+    }
+
+    // MARK: a package price alone on both shelves (flagLoneBargains)
+
+    private func item(_ store: String, _ name: String, _ size: String, _ price: Double, category: String, soldBy: SoldBy = .each,
+                      regular: Double? = nil, onSale: Bool = false, member: Double? = nil, packText: String? = nil, url: String? = nil) -> Product {
+        seq += 1
+        let link = url ?? (soldBy == .lb ? "https://x/products/\(seq)-per-lb" : "https://x/products/\(seq)-x")
+        var input = ProductInput(storeId: store, id: "\(seq)", name: name, sizeText: size, price: price, url: URL(string: link), category: category)
+        input.soldBy = soldBy
+        input.regularPrice = regular
+        input.onSale = onSale
+        input.memberPrice = member
+        input.packText = packText
+        return ProductFactory.make(input)!
+    }
+    /// Detroit 48202, "celery": Kroger's "Celery Sticks", stated 1 lb, at 29c beside its own $2.89-$3.99.
+    private func detroit(price: Double = 0.29, regular: Double? = nil, onSale: Bool = false, member: Double? = nil, krogerRows: Int = 6, stores: [String] = ["aldi", "meijer", "walmart", "costco"]) -> [String: [Product]] {
+        let c = "Celery"
+        let kroger = [
+            item("kroger", "Celery Sticks", "1 lb", price, category: c, regular: regular, onSale: onSale, member: member),
+            item("kroger", "Kroger Celery Hearts", "16 oz", 3.99, category: c),
+            item("kroger", "Organic Celery", "16 oz", 2.99, category: c),
+            item("kroger", "Private Selection Long Celery Sticks", "16 oz", 3.39, category: c),
+            item("kroger", "Fresh Cut In Store Diced Celery", "10 oz", 3.99, category: c),
+            item("kroger", "DANDY Celery Stick 4in 8oz", "8 oz", 2.89, category: c),
+        ]
+        let others: [String: Product] = [
+            "aldi": item("aldi", "Celery, each", "1 lb container", 0.95, category: c),
+            "meijer": item("meijer", "Celery Hearts", "16 oz", 2.49, category: c),
+            "walmart": item("walmart", "Marketside Celery Sticks", "16 oz", 2.97, category: c),
+            "costco": item("costco", "Organic Celery Sticks, 2.5 lbs", "2.5 lb", 7.45, category: c),
+        ]
+        var out: [String: [Product]] = ["kroger": Array(kroger.prefix(krogerRows))]
+        for s in stores { out[s] = [others[s]!] }
+        return out
+    }
+    /// The pool's flags, as the comparison sets them (every row here is a real match), and the winner.
+    private func judge(_ q: String, _ results: [String: [Product]], dim: Dim = .weight) -> (flagged: [Product], top: String?, best: (dim: Dim?, stores: [String: Compare.Best])) {
+        var pool = results.keys.sorted().flatMap { results[$0]! }
+        Compare.flagImplausible(&pool, dim: dim)
+        let best = Compare.bestPerStore(query: q, results: results)
+        return (pool, Compare.standings(best.stores).first?.storeId, best)
+    }
+
+    func testAPoundOfCelerySticksAt29cAloneOnBothShelvesIsNotTheBestPrice() {
+        let r = judge("celery", detroit())
+        let sticks = r.flagged.first { $0.name == "Celery Sticks" }
+        XCTAssertEqual(sticks?.implausible?.lone, true)
+        XCTAssertEqual(sticks?.implausible?.unconfirmed, true)
+        XCTAssertEqual(sticks?.implausible?.direction, "low")
+        XCTAssertEqual(r.top, "aldi")
+        XCTAssertEqual(r.best.stores["kroger"]?.product.name, "Organic Celery", "Kroger's answer is its next row")
+    }
+
+    func testAMarkedDownRowStands() {
+        XCTAssertEqual(judge("celery", detroit(regular: 2.99)).top, "kroger")
+        XCTAssertEqual(judge("celery", detroit(onSale: true)).top, "kroger")
+        XCTAssertEqual(judge("celery", detroit(price: 2.49, member: 0.29)).top, "kroger")
+        XCTAssertNil(judge("celery", detroit(regular: 2.99)).flagged.first { $0.name == "Celery Sticks" }?.implausible)
+    }
+
+    func testACheapPackAnotherStoreComesNearStandsAndSoDoesAPricePerPound() {
+        let r = "Russet Potatoes"
+        let potatoes: [String: [Product]] = [
+            "albertsons": [
+                item("albertsons", "Farmer's Promise Russet Potatoes 10lb", "10 lb", 1.99, category: r),
+                item("albertsons", "Signature Farms Potatoes, Russet", "5 lb", 3.99, category: r),
+                item("albertsons", "O Organics Russet Potatoes", "3 lb", 4.99, category: r),
+                item("albertsons", "Russet Potatoes Bag", "5 lb", 4.49, category: r),
+                item("albertsons", "Green Giant Russet Potatoes", "5 lb", 4.99, category: r),
+            ],
+            "safeway": [item("safeway", "Russet Potato Bag", "10 lb", 2.49, category: r)],
+            "walmart": [item("walmart", "Russet Potatoes", "5 lb", 2.47, category: r)],
+            "aldi": [item("aldi", "Baking Potatoes", "5 lb", 1.99, category: r)],
+        ]
+        let p = judge("russet potatoes", potatoes)
+        XCTAssertEqual(p.top, "albertsons")
+        XCTAssertNil(p.flagged.first { $0.price == 1.99 && $0.storeId == "albertsons" }?.implausible)
+        let t = "Whole Turkey"
+        let birds: [String: [Product]] = [
+            "giant": [item("giant", "Shady Brook Farms Young Turkey Frozen", "per lb", 0.49, category: t, soldBy: .lb),
+                      item("giant", "Butterball Whole Turkey", "per lb", 1.99, category: t, soldBy: .lb),
+                      item("giant", "Nature's Promise Young Turkey Fresh", "per lb", 2.49, category: t, soldBy: .lb),
+                      item("giant", "Butterball Fresh Whole Turkey", "per lb", 2.29, category: t, soldBy: .lb),
+                      item("giant", "Plainville Farms Young Turkey", "per lb", 2.99, category: t, soldBy: .lb)],
+            "safeway": [item("safeway", "Signature Farms Whole Turkey", "per lb", 0.99, category: t, soldBy: .lb)],
+            "walmart": [item("walmart", "Butterball Frozen Whole Turkey", "per lb", 0.97, category: t, soldBy: .lb)],
+            "costco": [item("costco", "Fresh Tom Turkey", "per lb", 1.23, category: t, soldBy: .lb)],
+        ]
+        let b = judge("whole turkey", birds)
+        XCTAssertEqual(b.top, "giant")
+        XCTAssertNil(b.flagged.first { $0.price == 0.49 }?.implausible)
+    }
+
+    func testTooShortAShelfTooFewStoresOrARowInsideTheBoundsIsNotJudged() {
+        XCTAssertEqual(judge("celery", detroit(krogerRows: 4)).top, "kroger")
+        XCTAssertEqual(judge("celery", detroit(stores: ["aldi", "meijer"])).top, "kroger")
+        XCTAssertNil(judge("celery", detroit(price: 1.19)).flagged.first { $0.name == "Celery Sticks" }?.implausible)
+        let near = judge("celery", detroit(price: 0.69))
+        XCTAssertEqual(near.top, "kroger")
+        XCTAssertNil(near.flagged.first { $0.name == "Celery Sticks" }?.implausible)
+    }
+
+    // MARK: Kroger's "Tender & Juicy" bird is frozen
+
+    private func birdScore(_ q: String, _ name: String, brand: String, category: String) -> Double {
+        Match.relevance(query: q, name: name, brand: brand, category: category, soldBy: .lb)
+    }
+
+    func testKrogersTenderAndJuicyBirdDoesNotAnswerAFreshTurkey() {
+        let name = "Kroger® Tender & Juicy Premium Young Turkey (20-24 lbs) - Limit 5 at sale retail"
+        for q in ["fresh turkey", "fresh whole turkey", "fresh young turkey"] {
+            XCTAssertLessThan(birdScore(q, name, brand: "Kroger", category: "Whole Turkey"), Match.relevant, q)
+            XCTAssertLessThan(birdScore(q, name, brand: "Kroger", category: "Frozen Whole Turkey"), Match.relevant, q)
+        }
+        for q in ["turkey", "whole turkey"] { XCTAssertGreaterThanOrEqual(birdScore(q, name, brand: "Kroger", category: "Whole Turkey"), Match.relevant, q) }
+        XCTAssertGreaterThanOrEqual(birdScore("frozen turkey", name, brand: "Kroger", category: "Frozen Whole Turkey"), Match.relevant)
+        for (n, b) in [("Kroger® Fresh Young Turkey (10-14 lb)", "Kroger"), ("Jennie-O Whole Fresh Turkey (16-20 lb)", "Jennie-O"),
+                       ("Butterball Premium Tender and Juicy Young Turkey", "Butterball"), ("JENNIE-O Tender & Juicy Young Turkey", "JENNIE-O")] {
+            XCTAssertGreaterThanOrEqual(Match.relevance(query: "fresh turkey", name: n, brand: b, category: "Whole Turkey"), Match.relevant, n)
+        }
+    }
+
+    // MARK: a club's case of pound boxes of butter, by Instacart's pack line
+
+    private func perLb(_ p: Product) -> Double? { p.unitPrice(.weight).map { ($0.perBase * 1600).rounded() / 100 } }
+
+    func testSamsClubButterOneBoxStatedFourByThePackLineIsFourPounds() {
+        let unsalted = item("samsclub", "Member's Mark Unsalted Sweet Cream Butter", "16 oz", 12.37, category: "Unsalted Butter", packText: "4 x 16 oz",
+                            url: "https://www.instacart.com/products/20558479-daily-chef-sweet-cream-butter?retailerSlug=sams-club")
+        XCTAssertEqual(unsalted.base, 64)
+        XCTAssertNil(unsalted.sizeConflict)
+        XCTAssertEqual(perLb(unsalted), 3.09)
+        let salted = item("samsclub", "Member's Mark Salted Sweet Cream Butter", "16 oz", 11.88, category: "Salted Butter", packText: "4 x 16 oz",
+                          url: "https://www.instacart.com/products/20207069-member-s-mark-salted-sweet-cream-butter-1-lb?retailerSlug=sams-club")
+        XCTAssertEqual(salted.base, 64)
+        XCTAssertEqual(perLb(salted), 2.97)
+        let lol = item("bjs", "Land O Lakes Salted Butter", "16 oz", 15.29, category: "Salted Butter", packText: "3 x 16 oz",
+                       url: "https://www.instacart.com/products/1-land-o-lakes-salted-butter-16-oz?retailerSlug=bjs")
+        XCTAssertEqual(lol.base, 48)
+        XCTAssertEqual(perLb(lol), 5.1)
+    }
+
+    func testSticksOtherAislesSupermarketsAndLongLinesStayInConflict() {
+        let conflicted = [
+            item("samsclub", "Member's Mark Salted Butter Sticks", "4 oz", 11.64, category: "Salted Butter", packText: "4 x 4 oz", url: "https://www.instacart.com/products/19543779-member-s-mark-salted-butter-sticks?retailerSlug=sams-club"),
+            item("samsclub", "Member's Mark Western Style Butter Sticks", "4 oz", 11.64, category: "Salted Butter", packText: "16 x 4 oz", url: "https://www.instacart.com/products/19535067-member-s-mark-western-butter-sticks?retailerSlug=sams-club"),
+            item("fredmeyer", "Kroger Salted Butter Sticks", "16 oz", 3.89, category: "Salted Butter", packText: "8 x 16 oz", url: "https://www.instacart.com/products/1-kroger-salted-butter-sticks?retailerSlug=fred-meyer"),
+            item("samsclub", "Member's Mark Creamy Peanut Butter Spread", "80 oz", 14.98, category: "Peanut Butter", packText: "2 x 80 oz", url: "https://www.instacart.com/products/1-member-s-mark-creamy-peanut-butter?retailerSlug=sams-club"),
+            item("samsclub", "Member's Mark Salted Sweet Cream Butter", "16 oz", 11.88, category: "Salted Butter", packText: "8 x 16 oz", url: "https://www.instacart.com/products/1-member-s-mark-salted-butter?retailerSlug=sams-club"),
+        ]
+        for p in conflicted {
+            XCTAssertNotNil(p.sizeConflict, "\(p.storeId) \(p.name)")
+            XCTAssertNil(p.unitPrice(.weight), p.name)
+        }
+        let noLine = item("samsclub", "Member's Mark Salted Sweet Cream Butter Sticks", "16 oz", 12.37, category: "Salted Butter",
+                          url: "https://www.instacart.com/products/18017584-member-s-mark-salted-sweet-cream-butter-sticks-each?retailerSlug=sams-club")
+        XCTAssertEqual(noLine.base, 16)
+        XCTAssertEqual(perLb(noLine), 12.37)
+    }
+
+    // MARK: "1 per lb" is a price per pound
+
+    func testOnePerLbIsAPricePerPound() {
+        for t in ["1 per lb", "1 per pound", "per lb", "priced per lb"] { XCTAssertEqual(Units.parseSize(t)?.perWeight, true, t) }
+        let sticks = row("stopandshop", "Store Brand Loose Celery Sticks", "1 per lb", 1.19, category: "Celery")
+        XCTAssertEqual(sticks.unitPrice(.weight)?.perBase, 1.19 / 16)
+        XCTAssertEqual(sticks.unitPrice(.weight)?.est, false)
+        let bird = row("stopandshop", "Nature's Promise 10-16 Lb Young Turkey", "1 per lb", 2.99, category: "Whole Turkey")
+        XCTAssertNil(bird.sizeConflict)
+        XCTAssertEqual(bird.unitPrice(.weight)?.perBase, 2.99 / 16)
+        XCTAssertEqual(Units.parseSize("1 lb")?.base, 16)
+        XCTAssertEqual(Units.parseSize("1 lb")?.perWeight, false)
+        XCTAssertEqual(Units.parseSize("1 each")?.dim, .count)
+        XCTAssertEqual(Units.parseSize("1 ct")?.dim, .count)
+        XCTAssertNotEqual(Units.parseSize("2 per pack")?.perWeight, true)
+    }
+}

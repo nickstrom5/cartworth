@@ -284,7 +284,59 @@ export function flagImplausible(items, dim, prefs = {}) {
     }
   }
   flagSizeOutliers(priced, dim);
+  flagLoneBargains(priced, dim, prefs);
   return items;
+}
+
+/**
+ * A package price that is alone on BOTH shelves: far under everything else its own store sells for the
+ * search, and far under every other store's cheapest.
+ *
+ * Kroger's "Celery Sticks", stated "1 lb", was 29c in Detroit and 39c in Indianapolis where the same
+ * store's next celery is $2.99/lb and the next store's is 95c; Save-A-Lot's "White Onion", stated
+ * "3 lb", was 43c in Columbus where its own 3 lb bags are $2.19-$3.62 (the Thanksgiving core list,
+ * 22 Nov 2026). Both are a single piece's price on a catalogue weight. The ratio flags cannot see
+ * them: the stores stated the sizes themselves, and at 0.16-0.31 of the median they are dearer than
+ * a real doorbuster (0.12). What a real doorbuster has and these lack is company: a 10 lb bag of
+ * potatoes at $1.99 is matched by the store down the road or carries a regular price, ALDI's 78c
+ * stuffing sits beside ALDI's other stuffing. So a store's cheapest row is unconfirmed when ALL hold:
+ *   - it is a package, not a price per pound (a 49c/lb bird stands on its price per pound);
+ *   - the feed shows no markdown on it (no regular price above it, no sale flag, no card price);
+ *   - the store has at least LONE_OWN_MIN other products priced for the search, and the row is at
+ *     most LONE_OWN of the cheapest of them;
+ *   - at least LONE_STORES_MIN other stores are priced, and the row is at most LONE_OTHERS of the
+ *     cheapest of them.
+ * Over 1,107 cached answers this flags four rows (the three above and Hy-Vee's "Fancy Pecans", 16 oz
+ * at $3.99 in Minneapolis, where the same listing is $9.19 at Lunds & Byerlys) and no row carrying a markdown.
+ * Weight and volume only, like the ratio flags: a count compares packages.
+ */
+const LONE_OWN = 0.3;
+const LONE_OTHERS = 0.6;
+const LONE_OWN_MIN = 4;
+const LONE_STORES_MIN = 3;
+const markedDown = (p, prefs = {}) => p.onSale === true || (p.regularPrice > 0 && p.regularPrice > priceFor(p, prefs) + 0.004) || usesMember(p, prefs);
+function flagLoneBargains(priced, dim, prefs = {}) {
+  if (dim === 'count') return;
+  const byStore = new Map();
+  for (const x of priced) {
+    if (x.p.implausible || x.p.sizeConflict || !x.p.storeId) continue;
+    if (!byStore.has(x.p.storeId)) byStore.set(x.p.storeId, []);
+    byStore.get(x.p.storeId).push(x);
+  }
+  if (byStore.size < LONE_STORES_MIN + 1) return;
+  const cheapest = new Map([...byStore].map(([id, rows]) => [id, rows.reduce((a, b) => (b.u.perBase < a.u.perBase ? b : a))]));
+  const lone = [];
+  for (const [id, c] of cheapest) {
+    if (c.p.soldBy === 'lb' || c.p.sizeSource === 'perLb' || c.u.est || markedDown(c.p, prefs)) continue;
+    const own = byStore.get(id).filter((x) => x !== c && !sameName(x.p, c.p)).map((x) => x.u.perBase);
+    if (own.length < LONE_OWN_MIN || c.u.perBase > LONE_OWN * Math.min(...own)) continue;
+    const others = [...cheapest].filter(([o]) => o !== id).map(([, x]) => x.u.perBase);
+    if (c.u.perBase > LONE_OTHERS * Math.min(...others)) continue;
+    lone.push({ c, typical: medianOf(own) });
+  }
+  for (const { c, typical } of lone) {
+    c.p.implausible = { ratio: Math.round((c.u.perBase / typical) * 10) / 10, median: typical, direction: 'low', unconfirmed: true, lone: true };
+  }
 }
 
 /**
@@ -482,13 +534,20 @@ function claimSide(x) {
   const entry = !!(x.item && x.unit);
   const perBase = entry ? x.unit.perBase : x.cmp != null ? x.cmp : x.perBase;
   const est = !!(entry ? x.unit.est : x.cmp != null ? x.cmpEst : x.est);
+  // A figure read from the listing's own slug (otherDimFromSlug) is badged "est." and never quoted as
+  // a number, but it is the listing's size, not a typical piece weight: it is either right or far out
+  // (flagSlugFigures), never 30% out. Given EST_SPREAD, Woodman's 7.93¢/oz pie crusts were "about the
+  // same" as ALDI's 13.3¢ (Chicago, 22 Nov 2026), and 27 cached pie crust and dinner roll answers said
+  // so at gaps of 25% or more. Only a typical-weight estimate is `rough`.
+  const slug = !!(entry ? x.unit.slug : x.cmp != null ? x.cmpSlug : x.slug);
   const basis = BASIS_SPREAD[p.priceBasis] ? p.priceBasis : 'shelf';
-  return { storeId: p.storeId, perBase, est, basis, flagged: !!(p.implausible || p.sizeConflict) };
+  return { storeId: p.storeId, perBase, est, rough: est && !slug, basis, flagged: !!(p.implausible || p.sizeConflict) };
 }
 
 function spreadOf(side) {
   const b = BASIS_SPREAD[side.basis];
-  return { below: Math.max(b.below, side.est ? EST_SPREAD : 0), above: Math.max(b.above, side.est ? EST_SPREAD : 0) };
+  const e = side.rough ? EST_SPREAD : 0;
+  return { below: Math.max(b.below, e), above: Math.max(b.above, e) };
 }
 
 /**
@@ -508,6 +567,9 @@ function spreadOf(side) {
  *     even after each price is moved to the far edge of its basis's spread (BASIS_SPREAD), say so
  *     without a number -> kind 'ahead'. If it is not, the ordering itself is inside the noise and
  *     the line says that no saving is claimed -> kind 'close'.
+ *   - A figure read from a listing's slug is an estimate in name only: no number is quoted for it,
+ *     but it carries no estimate spread. Against a price of the same basis it is 'ahead' from 1%,
+ *     as two stated prices would be 'exact', and 'close' under that.
  *   - No runner-up, or a runner-up that is not dearer -> null.
  *
  * Every basis may still be RANKED: the list and the per-store chart order all of them, each wearing
@@ -521,7 +583,12 @@ function spreadOf(side) {
 /** How the dearer of two sides relates to the cheaper: 'exact', 'ahead', 'close', or null if b is not dearer. */
 function relation(a, b) {
   if (!(a.perBase > 0) || !(b.perBase > a.perBase)) return null;
-  if (a.basis === b.basis && !a.est && !b.est) return Math.round((1 - a.perBase / b.perBase) * 100) >= 1 ? 'exact' : null;
+  if (a.basis === b.basis && !a.rough && !b.rough) {
+    const pct = Math.round((1 - a.perBase / b.perBase) * 100);
+    if (!a.est && !b.est) return pct >= 1 ? 'exact' : null;
+    // A slug figure on either side: the same comparison, said without a number.
+    return pct >= 1 ? 'ahead' : 'close';
+  }
   return a.perBase * (1 + spreadOf(a).above) < b.perBase * (1 - spreadOf(b).below) ? 'ahead' : 'close';
 }
 

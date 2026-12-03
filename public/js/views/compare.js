@@ -505,7 +505,8 @@ export function savingsLine(a, b, displayUnit) {
   // Pass the unambiguous { product, perBase, est } shape: a Compare row also carries the product's
   // own `unit` map ({ volume: { perBase } }), which savingsClaim would otherwise read as a
   // bestPerStore entry's single unit and find no price in, so the line silently never showed.
-  const side = (r) => ({ product: r, perBase: r.cmp, est: !!r.cmpEst });
+  // `slug` tells savingsClaim that an "est." figure is the listing's own size, not a rough one.
+  const side = (r) => ({ product: r, perBase: r.cmp, est: !!r.cmpEst, slug: !!r.cmpSlug });
   const c = savingsClaim(side(a), side(b));
   if (!c) return null;
   return c.text

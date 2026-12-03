@@ -135,4 +135,29 @@ final class SearchScreenGuardTests: XCTestCase {
         let labels = try heroLabels(compute("evaporated milk", ["aldi": all["aldi"]!, "woodmans": all["woodmans"]!]))
         XCTAssertTrue(labels.contains { $0.contains("(9%) less than the next-best store, Woodman’s") }, "\(labels)")
     }
+
+    /// DEFECT (app.cartworth.app, ZIP 60618, "pie crust", 22 Nov 2026): Woodman's 7.93¢/oz and ALDI's
+    /// 13.3¢, both priced from the size in their own listings, were "about the same" and ALDI's bar was
+    /// "≈ same". The search screen's rows carry the slug flag, so its savings line and the chart treat a
+    /// slug figure as the listing's size, not a rough estimate. The core rule is tested in CoreTests
+    /// (Backlog1202Tests); this file is not in the Linux build, which has no Comparer.
+    func testDEFECTSlugPricedRowsCarryTheirFlagToTheSavingsLineAndChart() {
+        func listed(_ store: String, _ name: String, _ size: String, _ price: Double, url: String? = nil, basis: PriceBasis = .shelf) -> Product {
+            ProductFactory.make(ProductInput(storeId: store, id: "\(store)-\(name)", name: name, sizeText: size, price: price, url: url.flatMap { URL(string: $0) }, priceBasis: basis))!
+        }
+        let out = compute("pie crust", [
+            "woodmans": [listed("woodmans", "Food Club 9 Inch Regular Pie Crusts", "2 each", 1.19, url: "https://shopwoodmans.com/store/woodmans-food-markets/products/34114300-food-club-frozen-pie-shells-15-oz")],
+            "aldi": [listed("aldi", "Bake House Creations Pie Crusts - 2 Count", "2 ct", 1.88, url: "https://www.aldi.us/store/aldi/products/31794298-bake-house-creations-pie-crust-14-1-oz")],
+            "traderjoes": [listed("traderjoes", "Pie Crusts", "22 oz", 4.49)],
+            "marianos": [listed("marianos", "Kroger Pie Crusts", "14.1 oz", 2.45, basis: .online)],
+            "jewelosco": [listed("jewelosco", "Pillsbury Refrigerated Pie Crusts", "14.1 oz", 4.13, basis: .online)],
+        ])
+        XCTAssertEqual(out.bestPerStore.prefix(2).map(\.product.storeId), ["woodmans", "aldi"])
+        XCTAssertEqual(out.bestPerStore.prefix(2).map(\.slug), [true, true])
+        guard out.bestPerStore.count >= 2, let a = out.bestPerStore[0].perBase, let b = out.bestPerStore[1].perBase else { return XCTFail("no two rows") }
+        let top = out.bestPerStore[0], next = out.bestPerStore[1]
+        XCTAssertFalse(Compare.isClose(winner: a, top.product.priceBasis, top.est, to: b, next.product.priceBasis, next.est, winnerSlug: top.slug, slug: next.slug))
+        let claim = Compare.savingsClaim(best: top.product, perBase: a, est: top.est, slug: top.slug, runnerUp: next.product, perBase: b, est: next.est, slug: next.slug)
+        XCTAssertEqual(claim?.kind, "ahead")
+    }
 }

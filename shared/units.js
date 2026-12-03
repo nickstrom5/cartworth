@@ -219,7 +219,10 @@ export function parseSize(input) {
   if (!s) return null;
   const lower = s.toLowerCase();
 
-  if (/^(?:priced\s+)?per\s+(lb|pound|kg)\b/.test(lower) || /^(?:avg\.?\s*)?\/\s*lb$/.test(lower) || lower === 'lb' || lower === 'per lb') {
+  // "1 per lb" is how Stop & Shop, Giant, Martin's, Key Food, El Super and Redner's state a price per
+  // pound on a row sold "each" (56 cached rows, 12 listings, 22 Nov 2026): Stop & Shop's loose celery
+  // sticks at $1.19 had no size, and the store was shown on a $3.59/lb bag.
+  if (/^(?:1\s+)?(?:priced\s+)?per\s+(lb|pound|kg)\b/.test(lower) || /^(?:avg\.?\s*)?\/\s*lb$/.test(lower) || lower === 'lb' || lower === 'per lb') {
     return { dim: 'weight', base: null, amount: null, unit: 'lb', count: 1, perWeight: true, range: false, text: s };
   }
   if (/^(?:1\s+)?each$|^ea\.?$|^1\s*ea\.?$/.test(lower)) {

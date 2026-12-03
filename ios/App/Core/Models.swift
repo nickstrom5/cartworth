@@ -32,6 +32,10 @@ struct ImplausiblePrice: Codable, Hashable {
     /// True when the price is a placeholder: 10c a pound or less (see `Compare.perLbPlaceholder`).
     /// `ratio` and `median` are 0 when there was nothing to compare it with. Optional as above.
     var placeholder: Bool? = nil
+    /// True when a package price is alone on both shelves: far under the store's own other products
+    /// for the search and under every other store's cheapest (see `Compare.flagLoneBargains`).
+    /// `median` is then the store's own typical price. Optional as above.
+    var lone: Bool? = nil
 }
 
 enum PriceBasis: String, Codable, Hashable {

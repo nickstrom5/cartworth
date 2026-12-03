@@ -141,6 +141,8 @@ struct ComparedRow: Identifiable, Hashable {
     var est: Bool
     var member: Bool
     var hist: HistStats?
+    /// The figure was read from the listing's slug (`Compare.unitFor`): "est." without an estimate's spread.
+    var slug = false
     var id: String { product.key }
 }
 
@@ -203,7 +205,7 @@ enum Comparer {
         }
         var rows: [ComparedRow] = relevant.filter { pass($0.product) }.map { s in
             let u = dim.flatMap { Compare.unitFor(s.product, dim: $0, prefs: prefs) }
-            return ComparedRow(product: s.product, score: s.score, perBase: u?.perBase, est: u?.est ?? false, member: u?.member ?? false, hist: history[s.product.key])
+            return ComparedRow(product: s.product, score: s.score, perBase: u?.perBase, est: u?.est ?? false, member: u?.member ?? false, hist: history[s.product.key], slug: u?.slug ?? false)
         }
         var best: [String: ComparedRow] = [:]
         // A store's answer is the cheapest row that is allowed to be one: a real match (see

@@ -503,10 +503,20 @@ enum ProductFactory {
         return out
     }
 
-    static func listingPack(_ size: ParsedSize?, packText: String?, name: String, url: URL?) -> (size: ParsedSize?, conflict: SizeConflict?)? {
+    /// A warehouse club's butter is the one place the line is taken without a package word: a club
+    /// sells butter by the case of pound boxes and its listing states one box (Sam's "Member's Mark
+    /// Unsalted Sweet Cream Butter", "16 oz" at $12.37 with the line "4 x 16 oz", 22 Nov 2026). Only
+    /// a box of about a pound, and at most `clubButterBoxesMax` of them; outside the butter aisle a
+    /// club's line is not safe either way. Port of `clubButterLine` in src/normalize.js.
+    private static func clubButterLine(_ size: ParsedSize, _ n: Int, category: String?) -> Bool {
+        guard butterCategoryRx.test((category ?? "").trimmingCharacters(in: .whitespaces)), size.dim == .weight, let b = size.base else { return false }
+        return b >= 15.5 && b <= 16.5 && n <= clubButterBoxesMax
+    }
+
+    static func listingPack(_ size: ParsedSize?, packText: String?, name: String, url: URL?, club: Bool = false, category: String? = nil) -> (size: ParsedSize?, conflict: SizeConflict?)? {
         guard let t = packText, let m = packTextRx.match(t), let size, !size.perWeight, size.count <= 1, size.dim == .weight || size.dim == .volume, let b = size.base, b > 0 else { return nil }
         guard let n = Int(m[1] ?? ""), n >= 2, let unit = Units.parseSize("\(m[2] ?? "") \(m[3] ?? "")"), unit.dim == size.dim, let ub = unit.base, abs(ub - b) <= 0.02 * b else { return nil }
-        if statedPackages(name: name, url: url).contains(n) {
+        if statedPackages(name: name, url: url).contains(n) || (club && clubButterLine(size, n, category: category)) {
             var pack = size
             pack.base = (Double(n) * b * 10000).rounded() / 10000
             pack.count = n
@@ -557,7 +567,7 @@ enum ProductFactory {
         // A club's butter stated as one pack under a slug that weighs several (clubButterPack).
         if club, let pack = clubButterPack(size, category: f.category, url: f.url) { size = pack }
         // Instacart's own unit line may say the price buys several of this size.
-        let listed = listingPack(size, packText: f.packText, name: name, url: f.url)
+        let listed = listingPack(size, packText: f.packText, name: name, url: f.url, club: club, category: f.category)
         if let packed = listed?.size { size = packed }
         size = Units.coerceLiquid(size, name: "\(name) \(f.category ?? "")", ownName: name)
         size = Units.coerceSolid(size, name: "\(name) \(f.category ?? "")", ownName: name)
