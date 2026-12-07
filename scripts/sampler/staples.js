@@ -278,9 +278,13 @@ export const STAPLES = [
     size: { min: 50, max: 66 },
     include: ['orange', 'juice'],
     exclude: ['organic', 'drink', 'punch', 'cocktail', 'blend', 'mango', 'pineapple', 'strawberry',
-      'tangerine', 'grapefruit', 'apple', 'cranberry', 'lemonade', 'sparkling', 'kids', 'light', 'smoothie'],
+      'tangerine', 'grapefruit', 'apple', 'cranberry', 'lemonade', 'sparkling', 'kids', 'light', 'smoothie',
+      'less sugar', 'reduced sugar', 'low sugar'],
     require: [/\borange juice\b/i],
-    reject: [/\bdrink\b|\bpunch\b|\bcocktail\b|\bbeverage\b/i, /\bsunny\s*d/i, /\blight\b/i, /\bblend\b/i],
+    reject: [/\bdrink\b|\bpunch\b|\bcocktail\b|\bbeverage\b/i, /\bsunny\s*d/i, /\blight\b/i, /\bblend\b/i,
+      // a reduced-sugar juice is a watered-down variant at a different price ("TOPS 50% Less Sugar No Pulp
+      // Orange Juice", match audit 7 Dec 2026). "No Sugar Added" is ordinary 100% juice and stays.
+      /\b(?:less|reduced|low|lower)[\s-]sugar\b/i],
     categories: [/orange juice/i],
     denyCategories: [/concentrate|drink|blend|punch/i],
     minScore: 0.45,
