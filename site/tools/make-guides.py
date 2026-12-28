@@ -55,6 +55,7 @@ def page(path, title, description, h1, eyebrow, lede, body, crumbs, article=None
 <title>{t}</title>
 <meta name="description" content="{d}">
 <link rel="canonical" href="{url}">
+<meta name="apple-itunes-app" content="app-id=6816954374">
 {ICONS}
 
 <meta property="og:type" content="{'article' if article else 'website'}">
@@ -71,6 +72,7 @@ def page(path, title, description, h1, eyebrow, lede, body, crumbs, article=None
 <meta name="twitter:title" content="{t}">
 <meta name="twitter:description" content="{d}">
 <meta name="twitter:image" content="{BASE}/img/og-cartworth.png">
+<meta name="twitter:image:alt" content="The Cartworth mark, three price bars over a shopping basket, above the wordmark and the line Compare grocery prices.">
 
 <link rel="stylesheet" href="/styles.css">
 </head>
@@ -216,17 +218,17 @@ THANKSGIVING_LIST = ['whole turkey', 'stuffing', 'cranberry sauce', 'sweet potat
                      'dinner rolls', 'butter', 'heavy cream', 'pumpkin puree', 'pie crust', 'celery', 'onions', 'chicken broth']
 
 # No prices and no savings figures on this page, on purpose: it is a how-to, written before the
-# week's ads exist, and anything it promised would be a guess. Remove it from the homepage after
-# 26 Nov 2026 (index.html, the "season" section); the guide itself can stay up for next year.
+# week's ads exist, and anything it promised would be a guess. Evergreen since 28 Dec 2026: no year
+# and no date, because the web app's Thanksgiving card (shared/seasonal.js) comes back every November.
 THANKSGIVING = dict(
     path='guides/thanksgiving-dinner-prices',
     title='Price your Thanksgiving dinner before you shop | Cartworth',
     description='How to price a whole Thanksgiving list at the stores near you: add sizes, read the turkey deal’s conditions, avoid unit-price traps, and judge a second stop.',
     h1='Price your Thanksgiving dinner before you shop',
-    eyebrow='Guide · Thanksgiving 2026',
-    lede='Thanksgiving is Thursday, November 26. The list is long, the turkey ads are loud, and the store with the cheapest bird is not always the cheapest for everything else. Here is how to price the whole list at the stores near you, and which lines to read twice.',
+    eyebrow='Guide · Thanksgiving',
+    lede='Thanksgiving is the fourth Thursday of November. The list is long, the turkey ads are loud, and the store with the cheapest bird is not always the cheapest for everything else. Here is how to price the whole list at the stores near you, and which lines to read twice.',
     article='2026-11-03',
-    updated='2026-11-03',
+    updated='2026-12-28',
     note='''    <p class="doc-meta" style="margin-top: 30px">This page quotes no prices: they change every week, and they vary by store and location. Cartworth shows what each store near you is publishing at the moment you search, and it is a guide, not a guarantee. Cartworth is independent and not affiliated with any retailer.</p>''',
     body=f'''
     <h2 id="whole-list" style="margin-top: 26px">Price the whole list, not just the turkey</h2>
@@ -280,7 +282,7 @@ THANKSGIVING = dict(
 ''',
 )
 
-GUIDES = [THANKSGIVING, INSTACART, UNIT]
+GUIDES = [INSTACART, UNIT, THANKSGIVING]
 
 # The site's rule for any page that shows a grocery price (scripts/check-seo.js): say that it is an example.
 NOTE = '''    <p class="doc-meta" style="margin-top: 30px">Prices on this page are examples measured in September 2026. Prices change, and they vary by store and location. Cartworth is independent and not affiliated with any retailer named here.</p>'''

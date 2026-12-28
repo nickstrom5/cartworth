@@ -218,11 +218,26 @@ export function storeZip(ctx, storeId) {
   return ctx.overrides?.[storeId]?.zip || ctx.zip;
 }
 
+/**
+ * Cut visitor text to at most `max` UTF-16 units without splitting a surrogate pair, and replace any
+ * lone surrogate the client sent with U+FFFD. A plain .slice() could cut an emoji in half, and the
+ * lone surrogate left behind made encodeURIComponent throw further down (QA review, 28 Dec 2026: one
+ * 100-character query ending in an emoji took the server down).
+ */
+export function cutText(s, max) {
+  let t = String(s ?? '');
+  if (t.length > max) {
+    t = t.slice(0, max);
+    if (/[\uD800-\uDBFF]$/.test(t)) t = t.slice(0, -1);
+  }
+  return t.toWellFormed();
+}
+
 /** A search query, trimmed to a sane length. */
 export function queryFrom(url, body = null) {
   const params = url?.searchParams ?? new URLSearchParams();
   const raw = pick('q', body && typeof body === 'object' ? body : null, params);
-  const q = String(raw ?? '').trim().replace(/\s+/g, ' ').slice(0, LIMITS.query.max);
+  const q = cutText(String(raw ?? '').trim().replace(/\s+/g, ' '), LIMITS.query.max);
   if (!q) throw bad('Type something to search for');
   return q;
 }

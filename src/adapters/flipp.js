@@ -1,7 +1,7 @@
 // Flipp: weekly circulars (ads) for every merchant near a ZIP, plus item search and item details.
 // Flyer item lists lack the price qualifiers ("2/", "/lb", "BOGO", "for U"), so we fetch each item's
 // details once (they never change for a given flyer item) and keep them in SQLite.
-import { request, mapLimit, unscoped, hostBacklog } from '../http.js';
+import { request, mapLimit, unscoped, hostBacklog, sleep } from '../http.js';
 
 // Every host this adapter reads gets the owner's rule from src/http.js (DEFAULT_HOST_POLICY: one
 // request in flight, 700 ms apart, stop on 429). The looser per-host limits that used to be set
@@ -92,6 +92,9 @@ export async function itemDetail(id) {
   return detail;
 }
 
+const BACKGROUND_BACKLOG = 3;
+const BACKGROUND_WAIT_MS = 60_000;
+
 // Background enrichment progress per flyer
 const enrich = new Map(); // flyerId -> { total, done, running, error }
 
@@ -109,11 +112,18 @@ export function enrichFlyer(flyerId, items) {
   // Shared background work: not charged to the visitor who opened the Sales tab, and it steps aside
   // when Flipp's queue is long (visitors' searches ask Flipp too). Paused, it picks up where it left
   // off the next time anyone loads this flyer; details already fetched are stored.
-  unscoped(() => mapLimit(todo, 6, async (i) => {
-    if (state.paused || hostBacklog(new URL(API).host) >= 20) {
-      state.paused = true;
-      return;
+  // At most BACKGROUND_BACKLOG requests of it queue on Flipp at once. It used to stop at 20, which
+  // is src/guard.js MAX_BACKLOG: four flyers held Flipp's queue at 19-20 for minutes, so every other
+  // visitor's ad lookup either waited behind ~19 requests (~14 s) or was shed as "busy".
+  unscoped(() => mapLimit(todo, 2, async (i) => {
+    // Wait for the queue to drain to the background share before each item; only a queue that stays
+    // long for BACKGROUND_WAIT_MS pauses the flyer (it resumes the next time anyone loads it).
+    const until = Date.now() + BACKGROUND_WAIT_MS;
+    while (!state.paused && hostBacklog(new URL(API).host) >= BACKGROUND_BACKLOG) {
+      if (Date.now() > until) state.paused = true;
+      else await sleep(500);
     }
+    if (state.paused) return;
     try {
       await itemDetail(i.id);
     } catch (err) {

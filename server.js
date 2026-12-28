@@ -20,6 +20,7 @@ process.on('warning', (w) => {
 import http from 'node:http';
 import fs from 'node:fs';
 import zlib from 'node:zlib';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -38,7 +39,11 @@ const traderjoes = await import('./src/adapters/traderjoes.js');
 const { STORES, STORE_BY_ID, CORE_STORE_IDS, slotFor } = await import('./shared/stores.js');
 const { directory, defaultStoreIds } = await import('./src/directory.js');
 const { stats: httpStats, hostBacklog, requestScope } = await import('./src/http.js');
-const { cachePurge, db, DB_PATH, dbStatus, legacyReport, maintain, purgeLegacy, softWriteFailures } = await import('./src/db.js');
+const { cachePurge, db, DB_PATH, dbStatus, legacyReport, maintain, purgeLegacy, softWriteFailures, RETAIN } = await import('./src/db.js');
+const { pruneMem } = await import('./src/cache.js');
+// The disk purge and the in-memory copies follow the same retention (src/db.js RETAIN), which is
+// what site/privacy.html states.
+const purgeCaches = () => cachePurge() + pruneMem({ searchDays: RETAIN.searchStaleDays, adSearchDays: RETAIN.adSearchStaleDays, otherDays: RETAIN.cacheStaleDays });
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PORT = +process.env.PORT || 4747;
@@ -97,11 +102,15 @@ async function readBody(req) {
     chunks.push(c);
   }
   if (!chunks.length) return {};
+  let body;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
   } catch {
     throw Object.assign(new Error('Invalid JSON'), { status: 400 });
   }
+  // Every route reads fields off the body: `null` or a bare string was a TypeError and a 500.
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw Object.assign(new Error('Send a JSON object'), { status: 400 });
+  return body;
 }
 // Text assets compressed once per version (ETag) and kept in memory. Lighthouse's mobile run in the
 // launch review: 317 KB of the 569 KB first visit was uncompressed text, and Largest Contentful
@@ -122,6 +131,19 @@ function compressed(file, etag, enc) {
   compressedCache.set(key, buf);
   compressedBytes += buf.length;
   return buf;
+}
+// The ETag is the file's content hash, not its size and mtime: every deploy checks the repo out
+// afresh, so every file's mtime is the deploy's (all of app.cartworth.app's ETags ended in the same
+// "-mxdj1n9k", 7 Dec 2026), and each deploy, an iOS-only merge included, made every returning
+// visitor download all ~280 KB again. Hashed once per (size, mtime), so a file edited under a
+// running server still gets a new tag.
+const contentTags = new Map(); // file -> { size, mtimeMs, etag }
+function contentTag(file, st) {
+  const hit = contentTags.get(file);
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.etag;
+  const etag = `W/"${crypto.createHash('sha256').update(fs.readFileSync(file)).digest('base64url').slice(0, 22)}"`;
+  contentTags.set(file, { size: st.size, mtimeMs: st.mtimeMs, etag });
+  return etag;
 }
 function pickEncoding(req) {
   const ae = String(req.headers['accept-encoding'] || '');
@@ -159,7 +181,12 @@ function serveStatic(req, res, pathname) {
     }
     // 'no-cache' means "check with me first", which only saves anything with a validator: without
     // one every visit re-downloaded every script, font and stylesheet in full (launch review).
-    const etag = `W/"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+    let etag;
+    try {
+      etag = contentTag(file, st);
+    } catch {
+      return send(res, 500, 'Could not read file');
+    }
     const canCompress = COMPRESSIBLE.has(path.extname(file)) && st.size > 1024;
     const headers = { 'content-type': MIME[path.extname(file)] || 'application/octet-stream', 'cache-control': 'no-cache', etag, 'last-modified': st.mtime.toUTCString(), ...(canCompress ? { vary: 'accept-encoding' } : {}), ...SECURITY_HEADERS };
     if (String(req.headers['if-none-match'] || '').split(/\s*,\s*/).includes(etag)) {
@@ -330,21 +357,32 @@ route('GET', '/api/search', async (req, url, res) => {
   req.on('close', () => {
     closed = true;
   });
+  // A write after the stream ended raised an 'error' on res that nothing listened for, and that
+  // ended the process for every visitor (QA review, 28 Dec 2026). Never write after the end, and
+  // log rather than crash if the socket fails some other way.
+  res.on('error', (err) => console.error('[GET /api/search] response', err?.code || err));
   const emit = (event, data) => {
-    if (!closed) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    if (!closed && !res.writableEnded) res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
   const t0 = Date.now();
   emit('start', { query: q, stores: ids, zip: ctx.zip });
   const tasks = ids.map(async (id) => {
-    if (!search.sourceFor(id, ctx)) {
-      emit('store', { storeId: id, status: 'unsupported', items: [], message: STORE_BY_ID[id].note || 'No price lookup for this store' });
-      return;
+    // Each store answers on its own: one store's exception must not end the stream for the others.
+    try {
+      if (!search.sourceFor(id, ctx)) {
+        emit('store', { storeId: id, status: 'unsupported', items: [], message: STORE_BY_ID[id].note || 'No price lookup for this store' });
+        return;
+      }
+      const r = await search.searchStore(id, q, ctx, { fresh: ctx.fresh });
+      if (r.items?.length) r.items = search.withHistory(r.items, { record: !r.stale });
+      emit('store', r);
+    } catch (err) {
+      console.error(`[GET /api/search] ${id}`, err);
+      emit('store', { storeId: id, status: 'error', items: [], error: 'Could not check this store just now.' });
     }
-    const r = await search.searchStore(id, q, ctx, { fresh: ctx.fresh });
-    if (r.items?.length) r.items = search.withHistory(r.items, { record: !r.stale });
-    emit('store', r);
   });
-  const ads = search.searchAds(q, ctx).then((d) => emit('ads', { deals: d })).catch((err) => emit('ads', { deals: [], error: err.message }));
+  // Not err.message: it names the upstream URL and, on a network error, the address it failed on.
+  const ads = search.searchAds(q, ctx).then((d) => emit('ads', { deals: d })).catch((err) => emit('ads', { deals: [], error: err.busy ? 'Cartworth is busy; weekly ads were not checked just now.' : 'Could not check the weekly ads right now.' }));
   await Promise.all([...tasks, ads]);
   emit('done', { ms: Date.now() - t0 });
   res.end();
@@ -366,7 +404,8 @@ route('GET', '/api/deals/progress', async (req, url) => {
 
 route('GET', '/api/deals/item/:id', async (req, url, res, p) => {
   const id = Number(p.id);
-  if (!id) throw Object.assign(new Error('Bad item id'), { status: 400 });
+  // Flipp item ids are positive integers; -5, 1.5 and Infinity used to reach Flipp as real requests.
+  if (!Number.isSafeInteger(id) || id <= 0) throw Object.assign(new Error('Bad item id'), { status: 400 });
   return { detail: await flipp.itemDetail(id) };
 });
 
@@ -383,7 +422,13 @@ route('GET', '/api/deals/item/:id', async (req, url, res, p) => {
 route('GET', '/api/history/:key', async (req, url, res, p) => {
   const raw = url.searchParams.get('location');
   const locationId = raw === null ? undefined : raw === '' ? null : raw;
-  return history.productHistory(decodeURIComponent(p.key), locationId);
+  let key;
+  try {
+    key = decodeURIComponent(p.key);
+  } catch {
+    throw Object.assign(new Error('Bad product key'), { status: 400 });
+  }
+  return history.productHistory(key, locationId);
 });
 
 /**
@@ -447,6 +492,11 @@ const server = http.createServer(async (req, res) => {
     else res.end();
   }
 });
+// A request body is at most 1 MB of JSON, so 30 s to send a whole request is plenty; Node's default
+// let a client trickling one byte every few seconds hold a socket for 5 minutes. Both limits cover
+// receiving the request only, never the long streamed answer to a search.
+server.requestTimeout = 30_000;
+server.headersTimeout = 15_000;
 
 async function handle(req, res) {
   // A fixed base: a Host header of "a b" made new URL() throw and crashed the server.
@@ -480,7 +530,11 @@ async function handle(req, res) {
       // A malformed request is one visitor's problem, not a server fault: log only real faults,
       // and never log the request's headers (they may carry that visitor's Kroger secret).
       if (status >= 500) console.error(`[${req.method} ${pathname}]`, err);
-      if (!res.headersSent) send(res, status, { error: err.message || 'Something went wrong' });
+      // A 4xx message is written for the visitor, and so is a 5xx marked expose (the weekly-ads and
+      // Kroger key-test messages); any other fault's message is ours (a TypeError, or an upstream
+      // error naming the retailer URL and the address it failed on) and stays in the log.
+      const shown = (status < 500 || err.expose) && err.message;
+      if (!res.headersSent) send(res, status, { error: shown ? err.message : (err.busy ? 'Cartworth is busy; try again in a minute.' : 'Something went wrong') });
       else res.end();
     }
     return;
@@ -524,7 +578,7 @@ const SWEEP_EVERY_MS = 24 * 60 * 60 * 1000;
 
 function scheduleMaintenance() {
   setInterval(() => {
-    const n = cachePurge();
+    const n = purgeCaches();
     if (n) console.log(`[db] purged ${n} stale cache row${n === 1 ? '' : 's'}`);
   }, CACHE_PURGE_EVERY_MS).unref();
 
@@ -538,7 +592,7 @@ function scheduleMaintenance() {
 }
 
 if (RUN_DIRECTLY) server.listen(PORT, HOST, () => {
-  cachePurge();
+  purgeCaches();
   scheduleMaintenance();
   console.log(`\n  🧺 Cartworth is running at http://localhost:${PORT}\n`);
   console.log(`  Stateless: every visitor's ZIP, stores, list and watchlist stay in their own browser.`);

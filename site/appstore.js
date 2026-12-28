@@ -6,13 +6,16 @@
    element marked data-appstore gets this href and relabels itself with its
    data-appstore text ("Download on the App Store").
 
-   The HTML itself still says "Coming to the App Store" and links to #pricing,
-   which is what a visitor without JavaScript sees. Setting this back to an
-   empty string restores that state everywhere, for example if the app is ever
-   pulled from sale.
+   The HTML carries the live state too (the listing URL and "Download on the
+   App Store"), so crawlers and visitors without JavaScript see the real link
+   (QA, 28 Dec 2026). If the app is ever pulled from sale, change the HTML's
+   data-appstore links back to href="#pricing" with "Coming to the App Store"
+   and empty this constant: emptying it alone no longer reverts the pages.
 
-   The same app ID is in the apple-itunes-app meta tag and the
-   SoftwareApplication JSON-LD in index.html; change all three together.
+   The same app ID is in many other places (the buttons' hrefs, the
+   apple-itunes-app meta tags on several pages, the guides' template and the
+   SoftwareApplication JSON-LD): grep -rn 6816954374 site/ and change every
+   hit, as site/README.md says.
 
    If you would rather not rely on JavaScript for the link, you can instead edit
    the href, the label and the btn-soon class of each element marked

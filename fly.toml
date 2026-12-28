@@ -17,10 +17,17 @@ kill_timeout = "15s"
 [build]
   dockerfile = "Dockerfile"
 
-# HOST, PORT, BASKET_DATA_DIR=/data and BASKET_TRUST_PROXY=1 come from the Dockerfile. One trusted
-# hop is Fly's proxy, which appends the visitor's address to X-Forwarded-For. That holds only while
-# app.cartworth.app's DNS record in Cloudflare is "DNS only": proxied through Cloudflare there
-# would be two hops, and BASKET_TRUST_PROXY=2 plus BASKET_TRUST_CF=1 would be needed.
+# The visitor's address for the per-visitor limits comes from Fly-Client-IP, which Fly Proxy sets
+# (src/guard.js). It is NOT the right-most X-Forwarded-For entry: Fly's docs say that one is an
+# address of the app's own, and production showed two Fly hops ("via: 2 fly.io, 2 fly.io"), so
+# reading X-Forwarded-For put every visitor in one rate-limit bucket (QA, 28 Dec 2026). This holds
+# while app.cartworth.app's DNS record in Cloudflare is "DNS only"; proxied through Cloudflare,
+# Fly-Client-IP would be a Cloudflare address and BASKET_TRUST_CF=1 would be needed as well.
+[env]
+  BASKET_TRUST_FLY = "1"
+
+# HOST, PORT and BASKET_DATA_DIR=/data come from the Dockerfile, with BASKET_TRUST_PROXY=1, which
+# only matters where Fly-Client-IP is absent (the image's own HEALTHCHECK, or another host).
 # Secrets (`fly secrets set`, never here): BASKET_HEALTH_TOKEN, and once Kroger approves,
 # KROGER_CLIENT_ID and KROGER_CLIENT_SECRET (ops/kroger-launch.md).
 

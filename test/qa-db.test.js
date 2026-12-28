@@ -265,6 +265,25 @@ test('control: the cache keeps what a caller could still read as stale and drops
   assert.ok(!row(unreachable), 'nothing can read an entry older than the longest stale window');
 });
 
+test('DEFECT: a search answer is not kept 31 days when src/search.js serves it at most 3 days stale', () => {
+  const now = Date.now();
+  const usable = `search:v0:qa:instacart:00000:${uniq('usable')}`;
+  const dead = `search:v0:qa:instacart:00000:${uniq('dead')}`;
+  const other = uniq('dir-like');
+  // src/search.js: maxStaleMs = 3 days for every non-Kroger store.
+  const SEARCH_STALE_DAYS = 3;
+  assert.match(fs.readFileSync(new URL('../src/search.js', import.meta.url), 'utf8'), /maxStaleMs = src\.type === 'kroger' \? 0 : 3 \* 24 \* 60 \* MIN/);
+  assert.ok(DB.RETAIN.searchStaleDays > SEARCH_STALE_DAYS);
+  DB.cacheSet(usable, { v: 1 }, -(SEARCH_STALE_DAYS - 0.5) * DAY);
+  DB.cacheSet(dead, { v: 2 }, -(DB.RETAIN.searchStaleDays + 1) * DAY);
+  DB.cacheSet(other, { v: 3 }, -(DB.RETAIN.searchStaleDays + 1) * DAY);
+  DB.cachePurge({ now });
+  const row = (k) => DB.db.prepare('SELECT 1 FROM cache WHERE key = ?').get(k);
+  assert.ok(row(usable), 'still inside the search fallback window');
+  assert.ok(!row(dead), 'past it, a ZIP and search term have no reason to stay on disk');
+  assert.ok(row(other), 'other callers keep the 31-day window');
+});
+
 test('control: the cache is not purged sooner than a caller can still read it', () => {
   // The dangerous direction of a retention window. src/cache.js serves an expired entry when a
   // retailer is down, up to the caller's maxStaleMs — so purging at any window SHORTER than the

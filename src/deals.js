@@ -23,6 +23,8 @@ export async function listFlyers(settings, { fresh = false, onStale } = {}) {
       ? 'Weekly ads are temporarily unavailable — the circular service (Flipp) is not responding. Try again in a few minutes.'
       : err.busy ? 'Cartworth is busy; weekly ads will load in a minute.' : 'Could not load weekly ads right now. Try again in a few minutes.');
     e.status = 503;
+    // Written for shoppers: the Sales tab shows it, so server.js sends it despite the 5xx status.
+    e.expose = true;
     throw e;
   }
   const enabled = new Set(settings.stores);

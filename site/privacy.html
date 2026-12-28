@@ -27,7 +27,7 @@
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="icon" href="/img/icon-192.png?v=14b98dd040" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="img/icon-180.png?v=f542022d43">
-<link rel="stylesheet" href="styles.css?v=72017119f4">
+<link rel="stylesheet" href="styles.css?v=420d189161">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -54,7 +54,7 @@
   <div class="wrap wrap-narrow doc-header">
     <p class="eyebrow">Legal</p>
     <h1 class="h-section">Privacy policy</h1>
-    <p class="doc-meta">Last updated September 24, 2026. Applies to the Cartworth iPhone app, the free web version of Cartworth, and this website.</p>
+    <p class="doc-meta">Last updated December 28, 2026. Applies to the Cartworth iPhone app, the free web version of Cartworth, and this website.</p>
   </div>
 
   <div class="wrap wrap-narrow doc-body prose">
@@ -152,8 +152,8 @@
     <p>The free web version of Cartworth, which does the comparison and the weekly ads in a browser, is a server-side application. Unlike the iPhone app, the price lookups are made by that server on your behalf rather than by your browser directly. That difference matters, so here it is plainly.</p>
     <ul>
       <li><strong>Still no account.</strong> There is no sign-up, no email address and no password on the web version either.</li>
-      <li><strong>What it keeps, and where.</strong> The ZIP code and search radius you set, the stores you selected, your shopping list and your price watches are stored <strong>in this browser</strong>, using its local storage. They are never sent to us and never leave your device. The practical consequence is worth knowing: clearing your browsing data, using a private window, or switching to another browser or device means starting fresh, because there is no account holding any of it. You can export a copy from Settings at any time.</li>
-      <li><strong>What the server keeps.</strong> A short-lived cache of retailer responses, and a record of what each product has cost over time. Neither is keyed by a person: there is no account, no visitor identifier and nothing that records which searches belonged to whom. To be exact about the cache, because it matters: its key is the store, the ZIP and the search term, so a ZIP and a term you searched do sit in it for the twenty minutes it lives. What is not there is any way to connect them to you, or to each other, or to anything else you looked up. They exist so that everyone's searches are faster and so that we ask the retailers for the same page far less often.</li>
+      <li><strong>What it keeps, and where.</strong> The ZIP code and search radius you set, the stores you selected, your shopping list and your price watches are stored <strong>in this browser</strong>, using its local storage. The parts a request needs are sent with it: a search sends the term, your ZIP, your radius, your stores, any per-store ZIPs you set and your price settings; pricing your list or checking a watch sends the same, plus the list's items or what the watch looks for. The server uses them to answer, passes the term and ZIP on to the retailers (below), and does not save them against you. The practical consequence is worth knowing: clearing your browsing data, using a private window, or switching to another browser or device means starting fresh, because there is no account holding any of it. You can export a copy from Settings at any time.</li>
+      <li><strong>What the server keeps.</strong> A short-lived cache of retailer responses, and a record of what each product has cost over time. Neither is keyed by a person: there is no account, no visitor identifier and nothing that records which searches belonged to whom. To be exact about the cache, because it matters: its key is the store, the ZIP and the search term, so a ZIP and a term you searched do sit in it. An answer is fresh for twenty minutes (an hour for a weekly-ad search) and is then kept for about four more days (about eight for a weekly-ad search), so that the store's last prices can still be shown when its website is down; after that it is deleted, from disk and from memory. Your ZIP on its own also keys lookups that are the same for everyone there, and those are kept longer: about a month for which stores and weekly ads are near it, and up to about thirteen months for where the ZIP is. What is not there is any way to connect any of it to you, or to each other, or to anything else you looked up. They exist so that everyone's searches are faster and so that we ask the retailers for the same page far less often.</li>
       <li><strong>Where price requests come from.</strong> Your ZIP and search term reach the retailers' websites from the server, not from your browser, so the retailer sees the server's request rather than your browser's.</li>
       <li><strong>No analytics, no advertising, no third-party scripts.</strong> The web version loads no analytics, no advertising and no third-party tracking code, and sets no advertising or tracking cookies.</li>
       <li><strong>Server logs.</strong> Ordinary web server and hosting logs may record request information such as IP address, timestamp and the page requested, as they do for any website. These are operational records used to keep the service running and are not used to build a profile of you or shared for advertising.</li>
@@ -164,7 +164,7 @@
     <p>If you would rather nothing at all sat on a server, use the iPhone app, which has no server of ours in the path.</p>
 
     <h2 id="site">This website</h2>
-    <p>The marketing pages you are reading now are plain static pages. They set no cookies, load no analytics, load no advertising, embed no third-party scripts, no fonts from a third-party font service, no social widgets and no tracking pixels. Your visit is recorded only in ordinary web server logs as described above.</p>
+    <p>The marketing pages you are reading now are plain static pages. They set no cookies, load no analytics, load no advertising, embed no third-party scripts, no fonts from a third-party font service, no social widgets and no tracking pixels. Your visit is recorded only in ordinary web server logs as described above. One addition from our host: Cloudflare, which serves these pages, asks your browser to tell it when a page fails to load (a dropped connection, say), so it can see network faults. A page that loads normally is never reported.</p>
 
     <h2 id="delete">Deleting your data</h2>
     <p>Because there is no account, there is nothing held about you to request the deletion of. What exists, you control directly:</p>
@@ -177,6 +177,7 @@
     <p><strong>Your rights.</strong> Privacy laws including the California Consumer Privacy Act and the GDPR give you rights over personal information a business holds about you: to know what it holds, to get a copy, to correct it, to delete it, and to opt out of its sale or sharing. We do not sell or share personal information, and we do not hold an identified profile of you to produce, correct or delete. If you believe we hold something about you, write to us using the contact below and we will tell you honestly what we find.</p>
     <p><strong>Children.</strong> Cartworth is a general audience grocery pricing tool. It is not directed at children, does not knowingly collect information from children, and has no account system through which a child could provide any.</p>
     <p><strong>Changes.</strong> If this policy changes, the date at the top of this page changes with it. Material changes will be described here rather than slipped in quietly.</p>
+    <p><strong>December 28, 2026.</strong> Corrected how long the web version's server keeps a ZIP and search term: about four days after its answer stops being fresh (eight for a weekly-ad search), where this page said twenty minutes; the server now deletes them on that schedule. Said what the web version sends with each request, where this page said your saved ZIP, list and watches never left your device. Added the error reports our website host collects about pages that fail to load.</p>
 
     <h2 id="contact">Contact</h2>
     <p>Privacy questions, or a correction to anything on this page:</p>
@@ -229,7 +230,7 @@
       "name": "Privacy policy | Cartworth",
       "description": "Cartworth has no accounts, no analytics SDK and no tracking, and sells nothing. This policy explains exactly what stays on your device and what is sent to retailer websites to look up a price.",
       "inLanguage": "en-US",
-      "dateModified": "2026-09-24",
+      "dateModified": "2026-12-28",
       "isPartOf": { "@id": "https://cartworth.app/#website" },
       "publisher": { "@id": "https://cartworth.app/#organization" },
       "about": { "@id": "https://cartworth.app/#ios-app" },

@@ -116,6 +116,23 @@ test('DEFECT: a forged CF-Connecting-IP is ignored unless the server is behind C
   }
 });
 
+test('DEFECT: on Fly the visitor is Fly-Client-IP, not the right-most X-Forwarded-For (the app\'s own IP)', () => {
+  process.env.BASKET_TRUST_PROXY = '1';
+  process.env.BASKET_TRUST_FLY = '1';
+  try {
+    // Fly documents the right-most entry as the app's shared IP: two visitors, one app IP.
+    const a = { headers: { 'fly-client-ip': '203.0.113.9', 'x-forwarded-for': '203.0.113.9, 66.241.125.179' }, socket: { remoteAddress: '172.16.0.2' } };
+    const b = { headers: { 'fly-client-ip': '198.51.100.7', 'x-forwarded-for': '198.51.100.7, 66.241.125.179' }, socket: { remoteAddress: '172.16.0.2' } };
+    assert.equal(clientKey(a), '203.0.113.9');
+    assert.notEqual(clientKey(a), clientKey(b));
+    delete process.env.BASKET_TRUST_FLY;
+    assert.equal(clientKey(a), clientKey(b), 'without it both visitors fall in the app IP bucket');
+  } finally {
+    delete process.env.BASKET_TRUST_PROXY;
+    delete process.env.BASKET_TRUST_FLY;
+  }
+});
+
 test('DEFECT: every address in one IPv6 /64 is one visitor', () => {
   const k = (ip) => clientKey({ headers: {}, socket: { remoteAddress: ip } });
   assert.equal(k('2001:db8:1:2::1'), k('2001:db8:1:2:ffff:ffff:ffff:ffff'));

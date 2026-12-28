@@ -8,7 +8,7 @@ import { searchStore, withHistory, sourceFor } from './search.js';
 import { bestPerStore, referenceAmount, searchTextFor, scoreItems, BASIS_SPREAD } from '../shared/compare.js';
 import { RELEVANT } from '../shared/match.js';
 import { mapLimit } from './http.js';
-import { LIMITS } from './context.js';
+import { LIMITS, cutText } from './context.js';
 
 function bad(message) {
   return Object.assign(new Error(message), { status: 400 });
@@ -34,7 +34,7 @@ export function normalizeItems(raw) {
   if (!items.length) throw bad('Your list is empty');
   if (items.length > LIMITS.listItems.max) throw bad(`Too many items (max ${LIMITS.listItems.max})`);
   return items.map((it, i) => {
-    const text = String(it.text ?? '').trim().slice(0, 120);
+    const text = cutText(String(it.text ?? '').trim(), 120);
     if (!text) throw bad('Every list item needs a name');
     const qty = Math.max(1, Math.min(99, Math.round(Number(it.qty) || 1)));
     // The id is only an echo so the browser can match rows back up; never trusted as a key.

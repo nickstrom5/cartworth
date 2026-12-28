@@ -8,20 +8,21 @@
 import { searchStore, withHistory, sourceFor, searchAds } from './search.js';
 import { adBeatsBest, adTerms, bestPerStore, byWatchPrice, searchTextFor, suggestUnit } from '../shared/compare.js';
 import { STORE_BY_ID } from '../shared/stores.js';
+import { cutText } from './context.js';
 
 function bad(message) {
   return Object.assign(new Error(message), { status: 400 });
 }
 
 function words(v) {
-  if (Array.isArray(v)) return v.map((x) => String(x).trim().slice(0, 40)).filter(Boolean).slice(0, 12);
+  if (Array.isArray(v)) return v.map((x) => cutText(String(x).trim(), 40)).filter(Boolean).slice(0, 12);
   if (typeof v === 'string') return words(v.split(','));
   return [];
 }
 
 /** Validate the watch spec the browser sent. */
 export function normalizeSpec(body = {}) {
-  const query = String(body.query ?? '').trim().replace(/\s+/g, ' ').slice(0, 100);
+  const query = cutText(String(body.query ?? '').trim().replace(/\s+/g, ' '), 100);
   if (!query) throw bad('Enter something to watch');
   const dim = ['weight', 'volume', 'count'].includes(body.dim) ? body.dim : null;
   return { query, dim, include: words(body.include), exclude: words(body.exclude) };

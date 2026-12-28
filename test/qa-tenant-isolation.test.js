@@ -589,6 +589,11 @@ test('control: forgetEverything really clears this browser, and the export carri
   const bundle = S.exportBundle();
   assert.equal(bundle.settings.zip, '60614');
   assert.equal(bundle.list.length, 1);
+  // The Kroger client secret is a credential: it never goes into a file people share or move.
+  assert.ok(!JSON.stringify(bundle).includes(KEYS.secret), 'the export carries the Kroger client secret');
+  // Importing that file on the same browser keeps the keys already saved here.
+  S.importBundle(JSON.parse(JSON.stringify(bundle)));
+  assert.equal(S.getState().settings.kroger.clientSecret, KEYS.secret);
   S.forgetEverything();
   assert.equal(S.getState().settings.zip, null);
   assert.deepEqual(S.getState().list, []);

@@ -205,12 +205,9 @@ export function basisInfo(basis) {
  * Returns null for a missing or unparseable URL, so a caller can render no link at all.
  */
 export function linkDestination(url, store) {
-  let host;
-  try {
-    host = new URL(url).hostname.toLowerCase();
-  } catch {
-    return null;
-  }
+  const href = safeHref(url);
+  if (!href) return null;
+  const host = new URL(href).hostname.toLowerCase();
   const bare = host.replace(/^www\./, '');
   if (bare === 'instacart.com' || bare.endsWith('.instacart.com')) return { own: false, host: bare, text: 'Open on Instacart' };
   const squash = (v) => String(v || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]/g, '');
@@ -218,4 +215,22 @@ export function linkDestination(url, store) {
   const names = [store?.id, store?.short, store?.name].map(squash).filter((n) => n.length >= 3);
   if (names.some((n) => site.includes(n))) return { own: true, host: bare, text: `Open at ${store.short || store.name}` };
   return { own: false, host: bare, text: `Open on ${bare}` };
+}
+
+/**
+ * The URL itself if it is an absolute http(s) link, else null.
+ *
+ * Preact puts any string into href as given, and a product link can come from an imported export
+ * file or hand-edited localStorage as well as from the server: `javascript:` there runs on this
+ * origin when tapped, and only the CSP stood in its way. Every <a href> built from data goes
+ * through this, so a link that is not a web page is simply not rendered.
+ */
+export function safeHref(url) {
+  if (typeof url !== 'string' || !url) return null;
+  try {
+    const u = new URL(url);
+    return (u.protocol === 'https:' || u.protocol === 'http:') && u.hostname ? u.href : null;
+  } catch {
+    return null;
+  }
 }
