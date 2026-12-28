@@ -25,7 +25,27 @@ def stamp(m, page):
     return f'{m.group(1)}{rel}?v={h}{m.group(3)}'
 
 
+# Fonts are linked from styles.css, not from a page, and _headers serves /fonts/* immutable for a
+# year: without a ?v= in the url() a re-cut font would never reach a returning visitor. Stamped
+# first, so the hash the pages give styles.css below is of the stamped file.
+CSS_REF = re.compile(r"""(url\(['"]?)(/fonts/[^'")?#]+)(?:\?v=[0-9a-f]+)?(['"]?\))""")
+
+
+def stamp_css(m):
+    target = SITE / m.group(2).lstrip('/')
+    if not target.is_file():
+        return m.group(0)
+    h = hashlib.sha256(target.read_bytes()).hexdigest()[:10]
+    return f'{m.group(1)}{m.group(2)}?v={h}{m.group(3)}'
+
+
 changed = 0
+css = SITE / 'styles.css'
+css_src = css.read_text()
+css_out = CSS_REF.sub(stamp_css, css_src)
+if css_out != css_src:
+    css.write_text(css_out)
+    changed += 1
 for page in sorted(SITE.rglob('*.html')):
     if 'tools' in page.parts:
         continue
@@ -34,4 +54,4 @@ for page in sorted(SITE.rglob('*.html')):
     if out != src:
         page.write_text(out)
         changed += 1
-print(f'versioned asset URLs in {changed} page(s)')
+print(f'versioned asset URLs in {changed} file(s)')

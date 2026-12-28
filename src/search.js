@@ -1,5 +1,6 @@
 // Runs a product search across stores. Each store is independent: one slow or broken site never
 // blocks the others. Results are cached briefly so repeat searches are instant.
+import { createHash } from 'node:crypto';
 import * as instacart from './adapters/instacart.js';
 import * as wholefoods from './adapters/wholefoods.js';
 import * as traderjoes from './adapters/traderjoes.js';
@@ -90,8 +91,18 @@ export function resultLimit(settings) {
 }
 
 export function cacheKey(storeId, src, zip, query, limit = 36) {
-  // The default keeps its old key, so the cache survives this change.
-  return `search:v${CACHE_VERSION}:${storeId}:${src.type}:${zip}:${normalize(query)}${limit === 36 ? '' : `:n${limit}`}`;
+  // normalize() keeps only a-z, 0-9 and a little punctuation, so a query written in another script
+  // ("牛奶", "молоко", an emoji) came out empty and shared ONE key per store and ZIP, and a mixed one
+  // ("牛奶 2%", "豆腐 2%") shared the key of its Latin part ("2%"): the first such search's results
+  // were served for all of them. A query with any letter or digit outside ASCII once accents are
+  // stripped, or with nothing normalize() keeps, is keyed on a hash of its own text. A hash never
+  // throws (encodeURIComponent did, on a lone surrogate) and keeps the key short. Latin queries,
+  // accented or not ("café" is "cafe"), keep their old keys, so the cache survives this change.
+  const n = normalize(query);
+  const text = String(query ?? '').toLowerCase().trim();
+  const foreign = /[\p{L}\p{N}]/u.test(text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[a-z0-9]/g, ''));
+  const q = foreign || !/[a-z0-9]/.test(n) ? `raw:${createHash('sha256').update(text.toWellFormed()).digest('base64url').slice(0, 22)}` : n;
+  return `search:v${CACHE_VERSION}:${storeId}:${src.type}:${zip}:${q}${limit === 36 ? '' : `:n${limit}`}`;
 }
 
 async function runAdapter(storeId, src, query, zip, settings) {

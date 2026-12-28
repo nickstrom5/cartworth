@@ -57,23 +57,37 @@ function spend(settings, path) {
   if (path.startsWith('/locations')) u.locations += 1;
   else if (path.startsWith('/products')) u.products += 1;
 }
-// Each visitor's share of the server's keys per hour, so one visitor walking ZIPs cannot spend the
-// day's location budget in minutes and switch Kroger prices off for everyone (the security review).
+// Each visitor's share of the server's keys, so one visitor walking ZIPs cannot spend the day's
+// location budget in minutes and switch Kroger prices off for everyone (the security review).
+// It is counted in 10-minute windows, a sixth of the hourly share each, like the guard's own limits.
+// The privacy page promises a visitor's address leaves memory after about ten minutes without a
+// request; with an hourly window that either broke the promise (the counts used to stay until a
+// restart, or until 5,000 visitors, when clear() reset everyone's share at once) or, dropped after ten
+// idle minutes, reset the hour's count (QA review, 28 Dec 2026). A window that has been idle for ten
+// minutes has always ended, because it started no later than its last request.
 const PER_VISITOR_HOURLY = +process.env.KROGER_PER_VISITOR_HOURLY || 150;
-const visitorUse = new Map(); // visitor -> { hour, n }
+const VISITOR_WINDOW_MS = 10 * 60_000;
+const PER_VISITOR_WINDOW = Math.max(1, Math.ceil(PER_VISITOR_HOURLY / 6));
+const VISITOR_MAX = 5000;
+const visitorUse = new Map(); // visitor -> { start, n, at }
 function visitorOk(spendOne = false) {
   const v = requestScope.getStore()?.visitor;
   if (!v) return true;
-  const hour = Math.floor(Date.now() / 3_600_000);
+  const now = Date.now();
   let e = visitorUse.get(v);
-  if (!e || e.hour !== hour) {
-    if (visitorUse.size > 5000) visitorUse.clear();
-    e = { hour, n: 0 };
+  if (!e || now - e.start >= VISITOR_WINDOW_MS) {
+    if (!e && visitorUse.size >= VISITOR_MAX) visitorUse.delete(visitorUse.keys().next().value);
+    e = { start: now, n: 0, at: now };
     visitorUse.set(v, e);
   }
+  e.at = now;
   if (spendOne) e.n += 1;
-  return e.n < PER_VISITOR_HOURLY;
+  return e.n < PER_VISITOR_WINDOW;
 }
+setInterval(() => {
+  const cutoff = Date.now() - VISITOR_WINDOW_MS;
+  for (const [v, e] of visitorUse) if (e.at < cutoff) visitorUse.delete(v);
+}, 60_000).unref();
 
 // A visitor's own keys are used only once Kroger has accepted them: a made-up id/secret pair
 // otherwise switched the source to Kroger and was served Kroger results cached from someone else's
@@ -151,7 +165,8 @@ async function getToken(settings, { force = false } = {}) {
     validated.set(secretHash, { ok: false, at: Date.now() });
     throw Object.assign(new Error('Kroger API rejected the client ID/secret — check them in Settings'), { status: 400 });
   }
-  if (!r.ok) throw Object.assign(new Error(`Kroger token error (HTTP ${r.status})`), { status: 502 });
+  // Shown to the visitor testing their own keys in Settings (expose): a status, no URL or body.
+  if (!r.ok) throw Object.assign(new Error(`Kroger token error (HTTP ${r.status})`), { status: 502, expose: true });
   const d = r.json();
   rememberToken(secretHash, d.access_token, (d.expires_in || 1800) * 1000);
   validated.set(secretHash, { ok: true, at: Date.now() });
@@ -168,7 +183,7 @@ async function api(settings, path, { withTtl = false } = {}) {
     r = await request(`${API}${path}`, { headers: { authorization: `Bearer ${t2}` }, timeout: 15000, okOnly: true });
   }
   // Kroger's own error text is not shown to shoppers or logged with a body (it can echo the query).
-  if (!r.ok) throw Object.assign(new Error(`Kroger API HTTP ${r.status}`), { status: r.status === 429 ? 503 : 502 });
+  if (!r.ok) throw Object.assign(new Error(`Kroger API HTTP ${r.status}`), { status: r.status === 429 ? 503 : 502, expose: true });
   const body = r.json();
   return withTtl ? { body, ttlMs: ttlFromCacheControl(r.headers?.get?.('cache-control')) } : body;
 }

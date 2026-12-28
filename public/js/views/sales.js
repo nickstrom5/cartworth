@@ -5,7 +5,7 @@ import { Icon } from '../icons.js';
 import { api } from '../api.js';
 import { useStore, setState, getState, pref, setPref, openModal, closeModal } from '../store.js';
 import { runSearch, addToList, contextParams } from '../actions.js';
-import { money2, endsLabel, dateRange, plural, shortDate } from '../format.js';
+import { money2, endsLabel, dateRange, plural, shortDate, safeHref } from '../format.js';
 import { CATEGORIES, offerBadge } from '/shared/deals.js';
 import { OccasionCards } from './occasions.js';
 import { normalize, tokens } from '/shared/match.js';
@@ -359,7 +359,7 @@ function DealDetail({ d }) {
         <div class="row wrap" style=${{ gap: 8, marginTop: 6 }}>
           <button class="btn btn-primary btn-sm" onClick=${() => { closeModal(); runSearch(simplify(d.name)); }}><${Icon} name="search" size=${14} /> Compare at every store</button>
           <button class="btn btn-sm" onClick=${() => addToList({ text: simplify(d.name) })}><${Icon} name="plus" size=${14} /> Add to list</button>
-          ${d.url && html`<a class="btn btn-sm" href=${d.url} target="_blank" rel="noopener noreferrer"><${Icon} name="external" size=${14} /> View flyer</a>`}
+          ${safeHref(d.url) && html`<a class="btn btn-sm" href=${safeHref(d.url)} target="_blank" rel="noopener noreferrer"><${Icon} name="external" size=${14} /> View flyer</a>`}
         </div>
       </div>
     </div>

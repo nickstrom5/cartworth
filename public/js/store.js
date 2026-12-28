@@ -315,11 +315,15 @@ export function clearRecent() {
 
 /** Everything this browser holds, as a plain object, for the JSON export. */
 export function exportBundle() {
+  // Never the Kroger keys: an export is a file people move between devices, attach to a support
+  // email or leave in Downloads, and the client secret is a credential for the visitor's own
+  // Kroger developer account. They are re-entered in Settings on the new device.
+  const { kroger, ...settings } = state.settings || SETTINGS_DEFAULTS;
   return {
     app: 'cartworth',
     format: 1,
     exportedAt: new Date().toISOString(),
-    settings: state.settings || SETTINGS_DEFAULTS,
+    settings,
     list: state.list || [],
     watches: state.watches || [],
     recent: state.recent || [],
@@ -333,7 +337,8 @@ export function exportBundle() {
 export function importBundle(bundle, { merge = false } = {}) {
   if (!bundle || typeof bundle !== 'object') throw new Error('That file is not a Cartworth export');
   if (bundle.app && bundle.app !== 'cartworth') throw new Error('That file was exported by a different app');
-  const settings = sanitizeSettings(bundle.settings || {});
+  // A file without Kroger keys (every export since they were left out) keeps the ones saved here.
+  const settings = sanitizeSettings({ kroger: state.settings?.kroger, ...(bundle.settings || {}) });
   const list = (Array.isArray(bundle.list) ? bundle.list : []).filter((i) => i && i.text);
   const watches = (Array.isArray(bundle.watches) ? bundle.watches : []).filter((w) => w && w.query).map(decorateWatch);
   const recent = (Array.isArray(bundle.recent) ? bundle.recent : []).filter((r) => r && r.q);

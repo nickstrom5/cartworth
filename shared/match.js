@@ -386,10 +386,20 @@ const CRANBERRY_SAUCE_OTHER_BASES = ['horseradish sauce', 'chipotle sauce', 'dip
 // depends on constants declared further down this file.
 let compounds = null;
 const compoundTokens = () => (compounds ||= { head: HEAD_COMPOUNDS.map((p) => tokens(p)), modifier: MODIFIER_COMPOUNDS.map((p) => tokens(p)), cranberrySauce: CRANBERRY_SAUCE_OTHER_BASES.map((p) => tokens(p)) });
+// Plural-blind: singular() keeps "tortillas" and "peas" (their -as ending), so compare stems.
+// endsWith/slice, not replace(/s$/): tokens hold no newline, so the two agree, and this runs for
+// every compound phrase against every product (a third of relevance()'s time with the regex).
+const stemS = (w) => (w.endsWith('s') ? w.slice(0, -1) : w);
 function hasPhrase(words, phrase) {
-  // Plural-blind: singular() keeps "tortillas" and "peas" (their -as ending), so compare stems.
-  const stem = (w) => w.replace(/s$/, '');
-  for (let i = 0; i + phrase.length <= words.length; i++) if (phrase.every((w, j) => stem(words[i + j]) === stem(w))) return true;
+  const n = phrase.length;
+  if (!n) return true;
+  if (n > words.length) return false;
+  const first = stemS(phrase[0]);
+  outer: for (let i = 0; i + n <= words.length; i++) {
+    if (stemS(words[i]) !== first) continue;
+    for (let j = 1; j < n; j++) if (stemS(words[i + j]) !== stemS(phrase[j])) continue outer;
+    return true;
+  }
   return false;
 }
 
@@ -414,8 +424,27 @@ const SHELF_FORM_RE = /\b(?:canned|dehydrated|freeze[- ]?dried)\b/;
 // Qualifiers that are just variants (never penalized).
 const SOFT = new Set(['organic', 'lactose', 'free', 'ultra', 'filtered', 'reduced', 'fat', 'low', 'whole', 'skim', 'natural', 'grass', 'fed', 'pasture', 'raised', 'cage', 'large', 'medium', 'small', 'extra', 'jumbo', 'grade', 'fresh', 'boneless', 'skinless', 'lean', 'ground', 'bonein', 'skinon']);
 
+// normalize() and tokens() are pure and called with the same few strings over and over: relevance()
+// normalises the query about forty times per product, and a comparison scores every product of
+// every store twice (bestPerStore, then excludedCheaper), again each time a store's answer streams
+// in. Memoised, bounded: cleared whole when full, so memory stays flat on a long-lived server.
+const MEMO_MAX = 50000;
+const normMemo = new Map();
+const tokMemo = new Map();
+
 export function normalize(s) {
-  return String(s || '')
+  const key = String(s || '');
+  let out = normMemo.get(key);
+  if (out === undefined) {
+    if (normMemo.size >= MEMO_MAX) normMemo.clear();
+    out = normalizeUncached(key);
+    normMemo.set(key, out);
+  }
+  return out;
+}
+
+function normalizeUncached(s) {
+  return s
     .toLowerCase()
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[\u00ae\u2122\u00a9]/g, ' ')
@@ -454,6 +483,18 @@ export function singular(w) {
 }
 
 export function tokens(s) {
+  const key = String(s || '');
+  let out = tokMemo.get(key);
+  if (out === undefined) {
+    if (tokMemo.size >= MEMO_MAX) tokMemo.clear();
+    out = tokensUncached(key);
+    tokMemo.set(key, out);
+  }
+  // A copy: callers extend the array they get (productTokens adds implied words).
+  return out.slice();
+}
+
+function tokensUncached(s) {
   const out = [];
   const text = PHRASES.reduce((t, [re, to]) => t.replace(re, to), normalize(s));
   for (const raw of text.split(' ')) {

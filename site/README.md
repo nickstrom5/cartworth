@@ -75,23 +75,29 @@ var APP_STORE_URL = 'https://apps.apple.com/us/app/cartworth-grocery-prices/id68
 With it set, every element marked `data-appstore` becomes a live link to the listing and relabels
 itself to its `data-appstore` text, "Download on the App Store". There are four such buttons, all in
 `index.html` (the hero, the iPhone section, pricing and the closing call to action) and none on the
-other pages. The HTML itself still carries the pre-launch state, "Coming to the App Store"
-linking to `#pricing`, so that is what a visitor without JavaScript sees. Setting the constant back
-to an empty string restores that state everywhere, for example if the app is ever removed from
-sale.
+other pages. Since 28 Dec 2026 the HTML itself carries the live state too (the listing URL, the
+"Download on the App Store" label and the `is-live` class), so a crawler, a link preview or a
+visitor without JavaScript sees the real link; it used to say "Coming to the App Store" and link to
+`#pricing` until the script ran. If the app is ever removed from sale, set the constant to an empty
+string AND put each button back to `href="#pricing"`, "Coming to the App Store", without `is-live`.
 
-If you would rather not depend on JavaScript for that link, you can instead edit each element
-marked `data-appstore` in the HTML directly (set its `href`, change the text inside the
-`data-appstore-label` span and drop the `btn-soon` class), then set `APP_STORE_URL` back to `''`.
-Do not delete `appstore.js`: it also holds `WEB_APP_URL` and the missing-image fallback.
+Each element marked `data-appstore` carries the live markup itself (`href` set to the listing,
+"Download on the App Store" inside its `data-appstore-label` span, class `btn-soon is-live`), so the
+page no longer depends on JavaScript for that link. Do not delete `appstore.js`: it also holds
+`WEB_APP_URL` and the missing-image fallback.
 
-The Apple ID appears in two more places in `index.html`; change all three together:
+The Apple ID (6816954374) appears in many places, so to change it run
+`grep -rn 6816954374 site/` and change every hit, then regenerate the guides
+(`python3 -I site/tools/make-guides.py`, then `site/tools/version-assets.py`). Today that is:
 
-- the Smart App Banner, `<meta name="apple-itunes-app" content="app-id=6816954374">`, which makes
-  Safari on iPhone and iPad show its own banner for the app (Get, or Open if it is installed). It is
-  Safari's own UI: the page loads nothing extra and the CSP is unaffected.
-- `downloadUrl` in the `SoftwareApplication` JSON-LD, whose three Pro offers also carry
-  `"availability": "https://schema.org/InStock"`.
+- the four `data-appstore` buttons in `index.html` and `APP_STORE_URL` in `appstore.js`;
+- the Smart App Banner, `<meta name="apple-itunes-app" content="app-id=6816954374">`, on the home
+  page, `support.html` and every guide (from the page template in `tools/make-guides.py`), which
+  makes Safari on iPhone and iPad show its own banner for the app (Get, or Open if it is installed).
+  It is Safari's own UI: the page loads nothing extra and the CSP is unaffected;
+- the App Store link in the Thanksgiving guide (`tools/make-guides.py`);
+- `downloadUrl` in the `SoftwareApplication` JSON-LD, whose four offers (the free download and the
+  three Pro plans) also carry `"availability": "https://schema.org/InStock"`.
 
 Apple's official "Download on the App Store" badge artwork is still not used: the buttons are plain
 text in the site's own style. If you add the badge, use the current official file from Apple's

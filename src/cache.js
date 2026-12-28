@@ -134,6 +134,25 @@ export function invalidate(prefix) {
   cacheDeletePrefix(prefix);
 }
 
+/**
+ * Drop in-memory copies the disk purge would delete (db.js cachePurge, RETAIN): a search answer 4
+ * days after it expired, a weekly-ad search 8, anything else 31. Without this, a copy could stay in
+ * memory for as long as the process ran (weeks), past what the privacy page says the server keeps.
+ * The server calls it with cachePurge().
+ */
+export function pruneMem({ now = Date.now(), searchDays = 4, adSearchDays = 8, otherDays = 31 } = {}) {
+  const DAY = 24 * 60 * 60 * 1000;
+  let n = 0;
+  for (const [k, e] of [...mem]) {
+    const days = k.startsWith('search:') ? searchDays : k.startsWith('flipp:v2:search:') ? adSearchDays : otherDays;
+    if (e.expires < now - days * DAY) {
+      drop(k);
+      n += 1;
+    }
+  }
+  return n;
+}
+
 /** What the in-memory half is holding, for /api/health and for the tests. */
 export function memStats() {
   return { entries: mem.size, bytes: memBytes, maxEntries: MAX_MEM, maxBytes: MAX_MEM_BYTES, inflight: inflight.size };

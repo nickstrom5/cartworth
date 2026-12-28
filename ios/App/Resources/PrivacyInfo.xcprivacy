@@ -12,7 +12,9 @@
 	<array>
 		<dict>
 			<!-- UserDefaults.standard only, read and written by this app alone (AppState,
-			     UsageMeter). No app group, no shared suite, so CA92.1 is the correct reason. -->
+			     UsageMeter). The app group (group.app.cartworth.ios) holds one JSON file for the
+			     widget (Shared/WidgetStore.swift) and no UserDefaults suite, so CA92.1 is the
+			     correct reason. Moving widget data into a shared suite would need 1C8F.1. -->
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>

@@ -12,7 +12,7 @@ and from the iPhone app. This page is what a host needs, and the checklist for l
 | Node 22.13 or newer | `node:sqlite`. The `Dockerfile` uses `node:22-slim`. |
 | A persistent disk at `BASKET_DATA_DIR` | The shared cache and price history (SQLite). Measured growth is bounded by the built-in retention; budget 1–2 GB. Losing it loses only cache and history, never anyone's data (that lives in browsers). |
 | Outbound HTTPS to the retailers | Instacart, the chains' own sites, Flipp, Kroger's API, zippopotam.us and Nominatim (ZIP lookup). |
-| HTTPS in front (TLS-terminating proxy or CDN) | Set `BASKET_TRUST_PROXY=1` for one hop (`BASKET_TRUST_CF=1` too if it is Cloudflare), or every visitor shares one rate-limit bucket. |
+| HTTPS in front (TLS-terminating proxy or CDN) | Tell the server which header carries the visitor's address, or every visitor shares one rate-limit bucket: on Fly.io `BASKET_TRUST_FLY=1` (Fly-Client-IP; the right-most X-Forwarded-For entry there is an address of the app's own), elsewhere `BASKET_TRUST_PROXY=1` for one hop, and `BASKET_TRUST_CF=1` too if it is Cloudflare. |
 | Graceful stop | The server drains for `BASKET_SHUTDOWN_GRACE_MS` (10 s) on SIGTERM; give the platform's stop timeout at least 15 s. |
 | Health check | `GET /api/health` → `{"ok":true}`. Details (store health, queues, memory of the guard) only with `X-Health-Token: $BASKET_HEALTH_TOKEN`. |
 
@@ -22,7 +22,7 @@ functions do not fit: the server holds long streaming searches, an in-memory pol
 SQLite file.
 
 Environment (full list in `server-security.md`): `HOST=0.0.0.0`, `PORT`, `BASKET_DATA_DIR`,
-`BASKET_TRUST_PROXY`, `BASKET_HEALTH_TOKEN`, and, once Kroger approves, `KROGER_CLIENT_ID` /
+`BASKET_TRUST_PROXY` (or `BASKET_TRUST_FLY` on Fly.io), `BASKET_HEALTH_TOKEN`, and, once Kroger approves, `KROGER_CLIENT_ID` /
 `KROGER_CLIENT_SECRET` (`kroger-launch.md`). Never set `BASKET_OFFLINE` in production.
 
 Weekly, schedule the vacuum the live server deliberately does not run:
@@ -49,7 +49,8 @@ accounts; the rest are commands from the repo root.
    wants: an **A** record `app` → the app's shared IPv4 and an **AAAA** record `app` → its IPv6
    (`fly ips list`). Add both in Cloudflare's DNS for cartworth.app as **DNS only** (grey cloud),
    then `fly certs check app.cartworth.app` until it says Issued; Fly renews it. Proxied through
-   Cloudflare instead, the server would see two proxy hops; see the note in `fly.toml`.
+   Cloudflare instead, Fly-Client-IP would be a Cloudflare address and `BASKET_TRUST_CF=1` would be
+   needed as well; see the note in `fly.toml`.
 6. Carry on with "After deploying" below.
 
 **Live since 28 Sep 2026:** app `cartworth` on the owner's Fly account, one machine and the

@@ -112,6 +112,13 @@ function rawClient(req) {
     const cf = String(req.headers['cf-connecting-ip'] || '').trim();
     if (cf) return cf.slice(0, 64);
   }
+  // Fly.io (BASKET_TRUST_FLY=1, fly.toml): Fly Proxy sets Fly-Client-IP to the address it saw.
+  // X-Forwarded-For is no use there: Fly documents its RIGHT-most entry as the app's own shared or
+  // dedicated IP, so counting from the right put every visitor in one bucket.
+  if (process.env.BASKET_TRUST_FLY === '1') {
+    const fly = String(req.headers['fly-client-ip'] || '').trim();
+    if (fly) return fly.slice(0, 64);
+  }
   if (hops > 0) {
 
     const list = String(req.headers['x-forwarded-for'] || '')

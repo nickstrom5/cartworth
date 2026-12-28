@@ -5,7 +5,7 @@ import { Icon } from '../icons.js';
 import { Sparkline, LineChart, DataTable } from '../charts.js';
 import { useStore, toast } from '../store.js';
 import { addWatch, refreshWatch, refreshAllWatches, updateWatch, removeWatch, runSearch, addToList } from '../actions.js';
-import { money2, unitPrice, unitPriceStep, unitLabel, ago, plural, savedNote, BASIS_LABEL, BASIS_BADGE, BASIS_TITLE, linkDestination } from '../format.js';
+import { money2, unitPrice, unitPriceStep, unitLabel, ago, plural, savedNote, BASIS_LABEL, BASIS_BADGE, BASIS_TITLE, linkDestination, safeHref } from '../format.js';
 import { DISPLAY_UNITS, displayUnitsFor } from '/shared/units.js';
 import { byWatchPrice } from '/shared/compare.js';
 
@@ -176,7 +176,7 @@ function WatchCard({ w }) {
           ([id, s], i) => html`<tr class=${i === 0 ? 'best' : ''} key=${id}>
             <td style=${{ width: 92 }}><${StoreTag} id=${id} /></td>
             <td>
-              <div style=${{ lineHeight: 1.25 }}>${s.url ? html`<a href=${s.url} target="_blank" rel="noopener noreferrer" title=${linkDestination(s.url, storeInfo(id))?.text}>${s.name}</a>` : s.name}</div>
+              <div style=${{ lineHeight: 1.25 }}>${safeHref(s.url) ? html`<a href=${safeHref(s.url)} target="_blank" rel="noopener noreferrer" title=${linkDestination(s.url, storeInfo(id))?.text}>${s.name}</a>` : s.name}</div>
               <div class="muted" style=${{ fontSize: 11.5 }}>
                 ${[s.size, s.soldBy === 'lb' ? `${money2(s.price)}/lb` : money2(s.price)].filter(Boolean).join(' · ')}
                 ${s.onSale && html` · <span style=${{ color: 'var(--deal-ink)', fontWeight: 600 }}>sale${s.regularPrice ? ` (reg ${money2(s.regularPrice)})` : ''}</span>`}

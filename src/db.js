@@ -357,6 +357,8 @@ const cGet = db.prepare('SELECT value, expires_at FROM cache WHERE key = ?');
 const cSet = db.prepare('INSERT INTO cache (key, value, expires_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at');
 const cDelPrefix = db.prepare("DELETE FROM cache WHERE key LIKE ? ESCAPE '\\'");
 const cPurge = db.prepare('DELETE FROM cache WHERE expires_at < ?');
+const cPurgeSearch = db.prepare("DELETE FROM cache WHERE expires_at < ? AND key LIKE 'search:%'");
+const cPurgeAdSearch = db.prepare("DELETE FROM cache WHERE expires_at < ? AND key LIKE 'flipp:v2:search:%'");
 
 export function cacheGet(key) {
   const row = cGet.get(key);
@@ -463,6 +465,14 @@ export const RETAIN = {
   // needed.
   cacheStaleDays: 31,
 
+  // Search answers are the bulk of the cache (~27.5 KB a row, one per store x ZIP x query) and
+  // src/search.js serves one at most 3 days stale, so they go after 4, not 31. The privacy policy
+  // tells shoppers how long a ZIP and search term sit here; keep site/privacy.html in step.
+  searchStaleDays: 4,
+  // Weekly-ad searches (src/adapters/flipp.js searchItems, ZIP + term): cached() serves them up to
+  // its default 7 days stale.
+  adSearchStaleDays: 8,
+
   // Weekly ads. A flipp_details row describes an item in a circular; circulars run a week, and
   // src/deals.js never asks about one older than the current or next week. Thirty days is already
   // four expired cycles of slack.
@@ -482,6 +492,8 @@ export function cachePurge({ now = Date.now(), staleDays = RETAIN.cacheStaleDays
   let changes = 0;
   trySoftWrite('cachePurge', () => {
     changes = Number(cPurge.run(now - staleDays * DAY_MS).changes || 0);
+    changes += Number(cPurgeSearch.run(now - Math.min(staleDays, RETAIN.searchStaleDays) * DAY_MS).changes || 0);
+    changes += Number(cPurgeAdSearch.run(now - Math.min(staleDays, RETAIN.adSearchStaleDays) * DAY_MS).changes || 0);
   });
   return changes;
 }
