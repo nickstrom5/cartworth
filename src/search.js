@@ -50,7 +50,10 @@ const STORE_TIMEOUT = 35000;
 // v20 (the state x holiday audit): case sizes on single pieces are flagged; pepper jack and jalapenos
 // have their own weights; non-food aisles, produce mixes and juice aisles do not answer produce
 // searches; beef-only steak and brisket; "bone-in" no longer hides a trap.
-const CACHE_VERSION = 20;
+// v21 (the winter lists, 29 Dec 2026): a "6 x 7.4 oz" line over a box of six is the box (its crackers read $2.45/lb, not
+// $14.68), and salsa, sour cream and shrimp trays are weighed: one saved answer that still measured them in fluid ounces
+// would hide every other store from an older watch (bestForWatch in shared/compare.js).
+const CACHE_VERSION = 21;
 const health = {}; // storeId -> { ok, at, ms, error } — PROCESS-WIDE and served publicly
 
 /**

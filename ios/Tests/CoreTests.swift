@@ -4488,3 +4488,820 @@ final class Backlog1202Tests: XCTestCase {
         XCTAssertNotEqual(Units.parseSize("2 per pack")?.perWeight, true)
     }
 }
+
+/// The winter occasion lists priced live in six metros, 29 Dec 2026: New Year's, Lunar New Year, Big Game Sunday and
+/// Valentine's Day (ops/coverage/qa-2026-12-29.md). The same rows as the web's four test files of that day.
+final class WinterListsTests: XCTestCase {
+    private var seq = 0
+    private func row(_ store: String, _ name: String, _ size: String, _ price: Double, brand: String? = nil, category: String? = nil, soldBy: SoldBy = .each, estPkg: Double? = nil, basis: PriceBasis = .shelf, pack: String? = nil, url: String? = nil) -> Product {
+        seq += 1
+        var input = ProductInput(storeId: store, id: "\(seq)", name: name, brand: brand, sizeText: size, price: price, soldBy: soldBy, estPkg: estPkg, url: url.flatMap { URL(string: $0) }, category: category, priceBasis: basis)
+        input.packText = pack
+        return ProductFactory.make(input)!
+    }
+    private func answer(_ q: String, _ rows: [Product]) -> (dim: Dim?, stores: [String: Compare.Best], order: [String]) {
+        let r = Compare.bestPerStore(query: q, results: Dictionary(grouping: rows, by: \.storeId))
+        return (r.dim, r.stores, Compare.standings(r.stores).map(\.storeId))
+    }
+    private func flagged(_ rows: [Product], _ dim: Dim) -> [Product] {
+        var items = rows
+        Compare.flagImplausible(&items, dim: dim, prefs: PricePrefs())
+        return items
+    }
+    private func score(_ q: String, _ name: String, _ category: String, _ brand: String, _ oz: Double?) -> Double {
+        Match.relevance(query: q, name: name, brand: brand, category: category, dim: oz == nil ? nil : .weight, base: oz)
+    }
+    private func yes(_ q: String, _ name: String, _ category: String = "", _ brand: String = "", oz: Double? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertGreaterThanOrEqual(score(q, name, category, brand, oz), Match.relevant, "\"\(name)\" should answer \"\(q)\"", file: file, line: line)
+    }
+    private func no(_ q: String, _ name: String, _ category: String = "", _ brand: String = "", oz: Double? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertLessThan(score(q, name, category, brand, oz), Match.relevant, "\"\(name)\" should not answer \"\(q)\"", file: file, line: line)
+    }
+
+    // MARK: The independent review, 29 Dec 2026: searches next to the lists' own
+
+    func testFreshMozzarellaSaysFreshOrItsShape() {
+        no("fresh mozzarella", "Happy Farms Mozzarella Cheese Block", "Mozzarella", "Happy Farms")
+        no("fresh mozzarella", "Galbani Mozzarella Cheese, 32 oz", "Mozzarella", "Lactalis Retail Dairy Inc")
+        no("fresh mozzarella", "Fresh Thyme Market Shredded Whole Milk Mozzarella Cheese", "Mozzarella", "Fresh Thyme Market")
+        no("fresh mozzarella", "The Fresh Market Mozzarella Low-moisture Part-skim Shredded Cheese", "Mozzarella", "The Fresh Market")
+        yes("fresh mozzarella", "Kirkland Signature Fresh Mozzarella, 18 oz, 2-count", "Mozzarella", "Kirkland Signature")
+        yes("fresh mozzarella", "BelGioioso Fresh Mozzarella Cheese, Ball", "Mozzarella", "Belgioioso")
+        yes("fresh mozzarella", "Stew Leonard's Mozzarella Knots", "Mozzarella", "Stew Leonard's")
+        yes("mozzarella", "Happy Farms Mozzarella Cheese Block", "Mozzarella", "Happy Farms")
+    }
+    func testABlendOrATrayOfCheesesIsNotTheOneAskedFor() {
+        no("cheddar", "Kirkland Signature Cheddar Jack Cheese, 2.5 lbs, 2-count", "Cheese Blend", "Pacific Cheese")
+        no("provolone cheese", "Member’s Mark 3 Cheese Blend Low-moisture Part-skim Mozzarella Not Smoked Provolone & Mild Cheddar Cheeses", "Cheese Blend", "Member’S Mark")
+        no("shredded parmesan", "Shredded Parmesan Cheese Alternative", "Slices, Shreds, Crumbles", "Trader Joe’s")
+        yes("cheese", "Kirkland Signature Cheddar Jack Cheese, 2.5 lbs, 2-count", "Cheese Blend", "Pacific Cheese")
+        yes("shredded cheese", "Kraft Mexican Style Cheddar Jack Shredded Cheese", "Cheese Blend", "Kraft")
+        yes("colby jack", "Great Value Colby & Monterey Jack Deli Style Sliced Cheese", "Cheese Blend", "Great Value")
+    }
+    func testBreadedMozzarellaSticksAreNotCheeseNorIsCheeseCrackerJack() {
+        no("cheese", "Member’s Mark Battered Mozzarella Sticks", "Frozen Mozzarella Sticks", "Member’S Mark")
+        no("mozzarella", "Farm Rich Breaded Mozzarella Cheese Sticks", "Frozen Mozzarella Sticks", "Farm Rich")
+        yes("mozzarella sticks", "Farm Rich Breaded Mozzarella Cheese Sticks", "Frozen Mozzarella Sticks", "Farm Rich")
+        no("cracker jack", "Cabot Colby Jack Cheese Cracker Cuts, 7 oz", "Cheese Blend", "Cabot")
+        no("cracker jack", "Cheez-It Cheddar Jack Letters Baked Snack Crackers, Lunch Snacks, Family Size", "Crackers", "Cheez-It")
+        yes("cracker jack", "Cracker Jack Popcorn & Peanuts, Coated, Original Caramel", "Popcorn", "Cracker Jack")
+    }
+    func testWhiteZinfandelIsPinkRiceWineIsForCookingAndOneJuiceIsNotAnother() {
+        no("white wine", "Zinful White Zinfandel", "White Zinfandel", "Zinful")
+        yes("white zinfandel", "Zinful White Zinfandel", "White Zinfandel", "Zinful")
+        yes("wine", "Zinful White Zinfandel", "White Zinfandel", "Zinful")
+        yes("white wine", "Chateau Ste. Michelle Vintage Select Riesling Washington White Wine", "Riesling", "Chateau Ste. Michelle")
+        yes("rice wine", "Morita Organic Cooking Rice Wine", "Cooking Wine", "Morita")
+        no("lemons", "Bowl & Basket Mandarin Oranges In White Grape & Lemon Juice", "Mandarines", "Bowl & Basket")
+        no("apple juice", "Ocean Spray Cranberry Cider", "Apple Juice and Cider", "Ocean Spray")
+        yes("cranberry juice", "Ocean Spray Cranberry Juice Cocktail", "Cranberry Juice", "Ocean Spray")
+    }
+    // MARK: end of the review's matcher tests
+    // MARK: the review's price tests
+    func testReviewATwelvePackNoCheaperThanABigBottleIsNotASizeTypedWrong() {
+        let cans = ["a", "b", "c", "d", "e", "f"].enumerated().flatMap { i, s in [row(s, "Prebiotic Soda \(s)", "12 fl oz", 1.79 + Double(i) / 10, category: "Other Soda"), row(s, "Probiotic Soda \(s)", "12 fl oz", 1.89 + Double(i) / 10, category: "Other Soda")] }
+        let bottles = [row("kroger", "Big K Orange Soda", "2 L", 1.09, category: "Other Soda"), row("publix", "Publix Lemon Lime Soda", "2 L", 1.11, category: "Other Soda")]
+        func pack(_ price: Double) -> Product { row("aldi", "Summit Cola, 12-Pack", "12 fl oz", price, category: "Cola", pack: "12 x 12 fl oz", url: "https://www.aldi.us/store/aldi/products/18648441-summit-cola-12-fl-oz") }
+        XCTAssertEqual(answer("soda", cans + bottles + [pack(3.25)]).stores["aldi"]?.product.price, 3.25)
+        // The price of one can on the listing of twelve stays out: the bottles are dearer, so they do not vouch for it.
+        XCTAssertNil(answer("soda", cans + bottles + [pack(1.59)]).stores["aldi"])
+    }
+    func testReviewOneCatalogueEntryUnderTwoNamesDoesNotVouchForItself() {
+        func cream(_ store: String, _ name: String, _ size: String, _ price: Double, _ url: String? = nil) -> Product { row(store, name, size, price, category: "Heavy Creams", url: url) }
+        let url = "https://www.instacart.com/products/123-darigold-heavy-whipping-cream"
+        let r = answer("heavy cream", [cream("qfc", "Darigold Heavy Whipping Cream", "1 gal", 5.99, url), cream("fredmeyer", "Darigold 40% Heavy Whipping Cream", "1 gal", 5.79, url),
+                                       cream("safeway", "Lucerne Heavy Whipping Cream", "16 fl oz", 4.99), cream("safeway", "Organic Valley Heavy Whipping Cream", "16 fl oz", 7.49),
+                                       cream("pcc", "Organic Valley Heavy Whipping Cream", "16 fl oz", 7.99), cream("aldi", "Friendly Farms Heavy Whipping Cream", "16 fl oz", 4.75)])
+        XCTAssertNil(r.stores["fredmeyer"])
+        XCTAssertNil(r.stores["qfc"])
+        XCTAssertEqual(r.order.first, "aldi")
+    }
+    func testReviewTheGramsOfProteinAreNotTheWeightOfABar() {
+        func bar(_ name: String, _ size: String, _ pack: String) -> Product { row("kroger", name, size, 8.99, category: "Energy Bars", pack: pack) }
+        XCTAssertEqual(bar("CLIF BAR Crunchy Peanut Butter 11g Protein Energy Bars, 6 Pack", "2.4 oz", "6 x 2.4 oz").size, "6 × 2.4 oz")
+        XCTAssertEqual(bar("Acme 10g Plant Protein Bars, 5 Pack", "1.76 oz", "5 x 1.76 oz").size, "5 × 1.76 oz")
+        XCTAssertEqual(bar("RXBAR 52g Protein Bars, 12 Pack", "624 g", "12 x 624 g").base ?? 0, 22.01, accuracy: 0.01)
+        // Ketchup and mayonnaise "with … sauce" stay liquids.
+        XCTAssertEqual(row("x", "Ketchup with Sriracha Sauce", "14 oz", 2.49, category: "Ketchup").dim, .volume)
+        XCTAssertEqual(row("x", "Mayonnaise with Hot Sauce", "12 oz", 2.49, category: "Mayonnaise").dim, .volume)
+    }
+    // MARK: end of the review's price tests
+
+    // MARK: New Year's and Lunar New Year
+
+    func testTheTomatoAndShrimpDrinkIsNotAShrimpCocktail() {
+        no("shrimp cocktail", "Camaronazo Tomato & Shrimp Cocktail, Spicy", "Vegetable Juice", "Camaronazo")
+        no("shrimp cocktail", "Camaronazo Tomato & Shrimp Cocktail, Chelada Lime", "Other Cocktail Mixers", "Camaronazo")
+        no("shrimp cocktail", "Camaronazo Cocktail, From Concentrate, Spicy, Tomato & Shrimp", "Bloody Mary Mixers", "Camaronazo")
+        yes("clam juice", "Bar Harbor Clam Juice", "Clam Juice", "Bar Harbor")
+    }
+    func testAShrimpRingAndCookedShrimpWithItsSauceIsAShrimpCocktail() {
+        yes("shrimp cocktail", "Fremont Fish Market Cooked Shrimp Ring with Cocktail Sauce", "Frozen Whole Shrimp", "Fremont Fish Market")
+        yes("shrimp cocktail", "Kroger® Medium Shrimp Small Tray with Cocktail Sauce", "Prepared Shrimp", "Kroger")
+        yes("shrimp cocktail", "CenSea 31 40 Large Shrimp Ring with Sauce", "Frozen Whole Shrimp", "Censea")
+        yes("shrimp cocktail", "Aqua Star Cooked Shrimp & Cocktail Sauce", "Prepared Shrimp", "Aqua Star")
+        yes("shrimp cocktail", "Frederik's by Meijer Cooked Shrimp Ring 31-37 16 oz", "Frozen Whole Shrimp", "Frederik's By Meijer")
+        yes("cocktail shrimp", "Specially Selected Cooked Cocktail Shrimp Ring", "Frozen Shrimp", "Specially Selected")
+    }
+    func testRawBreadedOrImitationShrimpAndAJarOfSauceAreNotAShrimpCocktail() {
+        no("shrimp cocktail", "Raw Shrimp Ring, Uncooked", "Frozen Whole Shrimp")
+        no("shrimp cocktail", "SeaPak Breaded Butterfly Shrimp with Cocktail Sauce", "Frozen Breaded Shrimp")
+        no("shrimp cocktail", "Louis Kemp Surimi Shrimp Shapes with Cocktail Sauce", "Imitation Crab")
+        no("shrimp cocktail", "Heinz Zesty Cocktail Sauce", "Cocktail Sauce")
+        yes("cocktail sauce", "Heinz Zesty Cocktail Sauce", "Cocktail Sauce")
+    }
+    func testAWineCoolerAFlavouredSparkletiniAndAFluteAreNotSparklingWine() {
+        no("sparkling wine", "Matua Cooler Sauvignon Blanc Sparkling White Wine, New Zealand, 4-Pack Aluminum Can", "Wine-Based Cocktails", "Matua")
+        no("sparkling wine", "Verdi Raspberry Sparkletini", "Sparkling Wine", "Verdi")
+        no("sparkling wine", "Mainstays Champagne Flute", "Champagne Glasses", "Mainstays")
+        no("champagne", "Better Homes & Gardens Flared Champagne Flute - Clear", "Champagne Glasses")
+        no("sparkling wine", "Tropi-Cola Sparkling Cola Champagne Soda", "Other Soda", "Tropi-Cola")
+        yes("champagne flutes", "Mainstays Champagne Flute", "Champagne Glasses", "Mainstays")
+    }
+    func testABottleTheStoreFilesUnderChampagneOrSparklingRoseIsSparklingWine() {
+        yes("sparkling wine", "House Wine Rose Bubbles", "Sparkling Rose", "House Wine")
+        yes("sparkling wine", "Scandi Brut", "Champagne", "Scandi")
+        yes("sparkling wine", "Champagne Laurent-Perrier La Cuvée", "Champagne", "Champagne Laurent-Perrier")
+        yes("sparkling wine", "Cook's California Champagne Extra Dry White Sparkling Wine Bottle", "Sparkling Wine", "Cook's")
+    }
+    func testStillWineAndSparklingWaterDoNotAnswerSparklingWine() {
+        no("sparkling wine", "Barefoot Cabernet Sauvignon Red Wine", "Cabernet Sauvignon", "Barefoot")
+        no("sparkling wine", "Spindrift Unsweetened Strawberry Lemonade Sparkling Water", "Sparkling Water", "Spindrift")
+        yes("mimosa", "Soleil Mimosa Classic Orange", "Wine-Based Cocktails")
+    }
+    func testSaltinesRitzAndButterCrackersAreCrackersWhateverTheirLabelAdds() {
+        yes("crackers", "Premium Original Saltine Crackers, Lunch Snacks 16 oz", "Crackers", "Premium")
+        yes("crackers", "Ritz Original Crackers, Snacks For Kids And Adults, Lunch Snacks 13.7 oz", "Crackers", "Ritz")
+        yes("crackers", "Carr's Original Table Water Crackers, Baked Snack Crackers", "Crackers", "Carr's")
+        yes("crackers", "All-American Sweet Butter Snack Crackers", "Crackers")
+        yes("crackers", "Annie's Cheddar Squares Organic Cheese Crackers", "Crackers", "Annie's")
+    }
+    func testCheeseCutForCrackersIsCheeseControlItIsStillFoundByName() {
+        no("crackers", "Cabot Colby Jack Cheese Cracker Cuts, 7 oz", "Cheese Blend", "Cabot")
+        no("crackers", "Cracker Barrel Extra Sharp Cheddar Cheese Cracker Cuts Tray (24ct)", "Cheddar", "Cracker Barrel")
+        yes("cracker barrel cheese", "Cracker Barrel Extra Sharp Cheddar Cheese", "Cheddar", "Cracker Barrel")
+        yes("cheese", "Cabot Colby Jack Cheese Cracker Cuts, 7 oz", "Cheese Blend", "Cabot")
+        yes("cheese", "Tillamook Cracker Cut Tray, 19.5 oz", "Cheese Party Trays", "Tillamook")
+    }
+    func testBlackEyedPeasAreBeansAndComeSeasoned() {
+        yes("black-eyed peas", "Stater Bros. Blackeye Peas Beans", "Canned Black Eyed Peas", "Stater Bros.")
+        yes("black-eyed peas", "Iberia Black Eyed Beans", "Dried Black Eyed Peas", "Iberia")
+        yes("black-eyed peas", "Luck's Blackeye Peas Seasoned with Pork", "Canned Black Eyed Peas", "Luck's")
+        no("black-eyed peas", "Goya Black Beans", "Canned Black Beans", "Goya")
+        no("black-eyed peas", "Green Giant Sweet Peas", "Canned Peas", "Green Giant")
+    }
+    func testKrautIsNotACabbageAndADewDropCabbageIsOne() {
+        no("cabbage", "Organic Red Beet & Cabbage Kraut", "", "Wildbrine")
+        no("cabbage", "Jongga Sliced Cabbage Kimchi", "Kimchi")
+        yes("cabbage", "Dew Drop Cabbage", "Veggies", "Trader Joe’s")
+        yes("cabbage", "Green Cabbage", "Cabbage")
+        yes("kimchi", "Jongga Sliced Cabbage Kimchi", "Kimchi")
+    }
+    func testNeufchatelIsCreamCheeseNotAStoresCheese() {
+        no("cheese", "Neufchatel Cheese", "Cream and Creamy Cheeses", "Trader Joe’s")
+        yes("cream cheese", "Neufchatel Cheese", "Cream and Creamy Cheeses", "Trader Joe’s")
+        yes("neufchatel", "Neufchatel Cheese", "Cream and Creamy Cheeses", "Trader Joe’s")
+    }
+    func testACheeseNamedByItsVarietyAloneAnswersCheese() {
+        yes("cheese", "Sharp Cheddar", "", "Hooks")
+        yes("cheese", "First street FS SHARP CHEDDAR 2LB", "Cheddar", "First Street")
+        yes("cheese", "Urban Meadow Shredded Mozzarella", "Mozzarella", "Urban Meadow")
+        yes("cheese", "Member’s Mark Muenster Slice", "Muenster", "Member’s Mark")
+        yes("cheddar cheese", "Tillamook Medium Cheddar Block 8 oz", "Cheddar", "Tillamook")
+        yes("sliced cheese", "Wellsley Farms Sliced Provolone", "Provolone", "Wellsley Farms")
+        yes("cheese", "Fresh Thyme Market Smoked Gouda Cheese", "Gouda", "Fresh Thyme Market")
+    }
+    func testACheeseFlavourACheeseDishAndAnotherCheeseDoNot() {
+        no("cheese", "Smartfood White Cheddar", "Popcorn", "Smartfood")
+        no("cheese", "Goldfish Baked Cheddar", "Crackers", "Goldfish")
+        no("cheese", "Annie's Shells & White Cheddar", "Boxed Macaroni and Cheese", "Annie's")
+        no("cheese", "Swiss Chard", "Leafy Greens")
+        no("cheese", "Turkey & Swiss", "Deli Sandwiches")
+        no("cream cheese", "Sharp Cheddar", "Cheddar")
+        no("mozzarella cheese", "Sharp Cheddar", "Cheddar")
+    }
+    func testACheeseSnackAndACheeseMealAreNotCheese() {
+        no("cheese", "Leslie's I Heart Cheese", "Other Snacks", "Leslie's")
+        no("cheese", "Pulmuone Mozzarella Cheese Topokki", "Frozen Asian Meals", "Pulmuone")
+        no("cheese", "Moon Cheese Oh My Gouda", "Cheese Crisps", "Moon Cheese")
+        yes("cheese", "Sargento String Cheese Snacks", "Snack Cheese", "Sargento")
+    }
+    func testAVarietyIsAnsweredByCheeseThatSaysSo() {
+        yes("cheddar", "Kraft Sharp Cheddar Cheese", "Cheddar", "Kraft")
+        yes("mozzarella", "Great Value Low Moisture Part Skim Mozzarella Cheese", "Mozzarella", "Great Value")
+        yes("gouda", "Smoked Gouda Cheese", "Gouda")
+        yes("string cheese", "Frigo Cheese Heads String Cheese Snacks", "String Cheese", "Frigo")
+        yes("mozzarella sticks", "Farm Rich Breaded Mozzarella Sticks", "Frozen Cheese Sticks", "Farm Rich")
+    }
+    func testADishMadeWithTheVarietyOrAnotherFormOfItIsNotThatCheese() {
+        no("cheddar", "Reese's Premium Cheddar Cheese Croutons", "Croutons")
+        no("mozzarella", "Pulmuone Mozzarella Cheese Topokki", "Frozen Asian Meals", "Pulmuone")
+        no("fresh mozzarella", "Great Value Shredded Mozzarella Cheese", "Mozzarella", "Great Value")
+        no("cheddar", "Goldfish Cheddar Cheese Crackers", "Crackers", "Goldfish")
+    }
+    func testGyozaAndPotstickerWrappersWrapsAndSkinsAreDumplingWrappers() {
+        yes("dumpling wrappers", "Shirakiku Gyoza Wraps", "Frozen Dumpling and Wonton Wraps", "Shirakiku")
+        yes("dumpling wrappers", "Nanka Seimen Golden Dragon Gyoza Skins", "Frozen Dumpling and Wonton Wraps")
+        yes("dumpling wrappers", "Twin Dragon Premium Potstickers Gyoza Wrappers", "Wrapping Dough")
+        yes("dumpling wrappers", "New Hong Kong Noodle Pot Sticker Wraps", "Wraps")
+        yes("dumpling wrappers", "Haitai Dumpling Skin", "Frozen Dumplings")
+        yes("wonton wrappers", "Nasoya Won Ton Wraps", "Wrapping Dough")
+        yes("egg roll wrappers", "Melissa's Egg Roll Wraps", "Wrapping Dough")
+    }
+    func testAnotherWrapperOrTheFoodMadeWithOneIsNotADumplingWrapper() {
+        yes("dumpling wrappers", "Wei-Chuan Dumpling Wrapper", "Frozen Dumpling and Wonton Wraps", "Wei-Chuan")
+        no("dumpling wrappers", "Twin Dragon Egg Roll Wrappers", "Wrapping Dough")
+        no("dumpling wrappers", "Blue Dragon Spring Roll Wrappers", "Wrapping Dough")
+        no("dumpling wrappers", "Ajinomoto Chicken Hane Gyoza Dumplings", "Frozen Dumplings")
+        no("dumpling wrappers", "Pulmuone Thin Wrap Kimchi Dumplings", "Frozen Dumplings")
+    }
+    func testAWrapperIsNotTheFoodMadeWithIt() {
+        no("dumplings", "Wei-Chuan Dumpling Wrapper", "Frozen Dumplings", "Wei-Chuan")
+        no("wontons", "Frieda's Wonton Wrappers", "Wrapping Dough")
+        no("egg rolls", "Twin Dragon Egg Roll Wrappers", "Wrapping Dough")
+        yes("gyoza", "Ajinomoto Gyoza", "Frozen Dumplings", "Ajinomoto")
+    }
+    func testTheBokChoyAisleDoesNotMakeANapaCabbageBokChoy() {
+        no("bok choy", "Napa Cabbage", "Bok Choy")
+        no("bok choy", "On Choy", "Bok Choy")
+        no("bok choy", "Organic Girl Rebel Greens", "Bok Choy")
+        yes("bok choy", "Bok Choy", "Bok Choy")
+        yes("bok choy", "Baby Bok Choy", "Bok Choy")
+        yes("bok choy", "MAIN PLU Bok Choy", "Bok Choy")
+        yes("bok choy", "Taiwanese Bokchoy", "Bok Choy")
+        yes("bok choy", "Taylor Farms Baby Bok-Choy", "Bok Choy")
+        yes("bok choy", "Pak Choi", "Bok Choy")
+        yes("pak choi", "Baby Bok Choy", "Bok Choy")
+        yes("napa cabbage", "Napa Cabbage", "Bok Choy")
+    }
+    func testAPastaShapeAndANoodleBowlToEatFromAreNotNoodles() {
+        no("noodles", "Creamette Mezze Penne", "Egg Noodles", "Creamette")
+        no("noodles", "Over & Back Noodle Bowls with Chopsticks", "Bowls")
+        yes("noodles", "Pad Thai Rice Noodle", "Rice Noodles")
+        yes("noodles", "No Yolks Enriched Macaroni Product Extra Broad Noodles", "Egg Noodles", "No Yolks")
+        yes("penne", "Creamette Mezze Penne", "Egg Noodles", "Creamette")
+    }
+    func testACanIsNotTheFruitAskedForAlone() {
+        no("mandarins", "Geisha Mandarin Oranges", "Canned Oranges", "Geisha")
+        yes("mandarins", "Wonderful Halos Mandarin Oranges", "Mandarins")
+        yes("mandarins", "Satsuma", "Mandarins")
+        yes("mandarin oranges", "Geisha Mandarin Oranges", "Canned Oranges", "Geisha")
+        yes("whole tomatoes", "Cento Whole Peeled Tomatoes", "Canned Whole Tomatoes", "Cento")
+    }
+    func testCannedFruitIsAnsweredByWhatACanHolds() {
+        yes("canned peaches", "Del Monte Sliced Peaches in Heavy Syrup", "Canned Peaches", "Del Monte")
+        yes("canned tomatoes", "Hunt's Diced Tomatoes", "Canned Tomatoes", "Hunt's")
+        yes("pineapple chunks", "Dole Pineapple Chunks in 100% Pineapple Juice", "Canned Pineapple", "Dole")
+        yes("tuna", "Genova Yellowfin Tuna in Extra Virgin Olive Oil", "Canned Tuna", "Genova")
+        no("olive oil", "Genova Yellowfin Tuna in Extra Virgin Olive Oil", "Canned Tuna", "Genova")
+        no("pineapple juice", "Dole Pineapple Chunks in 100% Pineapple Juice", "Canned Pineapple", "Dole")
+    }
+
+    // MARK: Big Game Sunday
+
+    func testAPizzaInFrozenPizzasAnswersFrozenPizzaWithoutTheWordFrozenInItsName() {
+        yes("frozen pizza", "Mama Cozzi's Pizza Kitchen Pepperoni Rising Crust Pizza", "Frozen Pizzas", "Mama Cozzi's Pizza Kitchen")
+        yes("frozen pizza", "Kirkland Signature Artisan Crust Pepperoni Pizza, 21.52 oz, 4-count", "Frozen Pizzas", "Kirkland Signature")
+        yes("frozen pizza", "Great Value Rising Crust Supreme Pizza", "Frozen Pizzas", "Great Value")
+        yes("frozen pizza", "Red Baron Deep Dish Singles Pepperoni Pizzas", "Frozen Pizzas", "Red Baron")
+    }
+    func testAPizzaIsNamedForItsToppingsAndCrust() {
+        yes("frozen pizza", "Mama Cozzi's Pizza Kitchen Rising Crust Four Cheese Pizza", "Frozen Pizzas", "Mama Cozzi's Pizza Kitchen")
+        yes("frozen pizza", "Jack's Original Thin Crust Sausage & Pepperoni Pizza", "Frozen Pizzas", "Jack's")
+        yes("frozen pizza", "DiGiorno Cheese Stuffed Crust Pepperoni Pizza", "Frozen Pizzas", "DiGiorno")
+        yes("pizza", "Stouffer's Cheese French Bread Pizza", "Frozen Pizzas", "Stouffer's")
+        yes("frozen pizza", "DiGiorno Frozen Pizza - Pepperoni Pizza - Crispy Pan Pizza Crust", "Frozen Pizzas", "DiGiorno")
+    }
+    func testDoughCrustsPoppersPuffsAndPocketsAreNotAPizza() {
+        no("frozen pizza", "Tiseo's Frozen Pizza Dough Frozen Pizza Dough", "Frozen Dough", "Tiseo's Frozen Pizza Dough")
+        no("frozen pizza", "Annie's Frozen Uncured Pepperoni Pizza Poppers", "Frozen Pizza Snacks", "Annie's")
+        no("frozen pizza", "Caulipower Cauliflower Pizza Crust", "Frozen Pizza Crusts", "Caulipower")
+        no("frozen pizza", "Iltaco Four Cheese Pizza Puff", "Frozen Pizza Snacks", "Iltaco")
+        no("pizza", "Hot Pockets Pepperoni Pizza - 4 Pack", "Frozen Pockets and Sandwiches", "Hot Pockets")
+        no("frozen pizza", "Tuscan Kitchen Meatball Calzone", "Prepared Pizza", "Tuscan Kitchen")
+        no("pizza crust", "Red Baron Four Cheese Pizza", "Frozen Pizzas", "Red Baron")
+    }
+    func testAGlutenAndGrainFreePizzaAPestoPizzaAndARicottaPizzaArePizzas() {
+        yes("frozen pizza", "Against The Grain Gluten & Grain Free Margherita Pizza, Family Size, Nut Free", "Frozen Pizzas", "Against The Grain")
+        yes("frozen pizza", "Sprouts Basil Pesto Chicken Pizza", "Frozen Pizzas", "Sprouts")
+        yes("frozen pizza", "Natural Grocers Organic Spinach Ricotta Pizza", "Frozen Pizzas", "Natural Grocers")
+    }
+    func testCheeseSausageAndToppingsSoldForAPizzaAreNotAPizza() {
+        no("pizza", "Galbani Shredded Pizza Cheese", "Shredded Cheese", "Galbani")
+        no("pizza", "Kraft Shredded Pizza Cheese", "", "Kraft")
+        no("pizza", "Al Fresco Pizza Chicken Sausage", "Chicken Sausage", "Al Fresco")
+        no("pizza", "Hormel Pizza Bacon Topping", "Bacon", "Hormel")
+        yes("frozen pizza", "Amy's Frozen Cheese Pizza, Hand Stretched Crust", "", "Amy's")
+    }
+    func testLunchablesPizzaIsFoundByItsOwnNameAndIsNoAnswerToPizza() {
+        yes("lunchables pizza", "Lunchables Extra Cheesy Pizza and Pepperoni Pizza Variety Pack", "Snack Packs", "Lunchables")
+        no("pizza", "Lunchables Extra Cheesy Pizza and Pepperoni Pizza Variety Pack", "Snack Packs", "Lunchables")
+    }
+    func testTheThingsAroundAPizzaStillAnswerTheirOwnSearch() {
+        yes("pizza dough", "Tiseo's Frozen Pizza Dough", "Frozen Dough")
+        yes("pizza crust", "Boboli Original Pizza Crust", "Pizza Crust", "Boboli")
+        yes("pizza sauce", "Rao's Classic Pizza Sauce", "Pizza Sauce", "Rao's")
+        yes("pizza rolls", "Totino's Pepperoni Pizza Rolls", "Frozen Pizza Snacks", "Totino's")
+        yes("pizza puffs", "Iltaco Deluxe Pizza Puffs", "Frozen Pizza Snacks", "Iltaco")
+    }
+    func testAColaIsASodaWhereTheStoreFilesItAsOneAndSoAreCreamSodaAndCitrusDrop() {
+        yes("soda", "Summit Cola, 2 Liter Bottle", "Cola", "Summit")
+        yes("soda", "Pepsi, 12 fl oz, 36-count", "Cola", "Pepsi")
+        yes("soda", "Summit Citrus Twist, 2 Liter Bottle", "Fruit Flavored Soda", "Summit")
+        yes("soda", "Big K Soda, Citrus Drop", "Fruit Flavored Soda", "Big K")
+        yes("soda", "Virgil's Cream Soda", "Cream Soda", "Virgil's")
+        yes("soda", "Wahaha Vitamin A&D & Calcium Soft Drink", "Fruit Flavored Soda", "Wahaha")
+        yes("diet soda", "Diet Coke, 12 fl oz, 35-count", "Cola", "Coca-Cola")
+    }
+    func testSodasFindsWhatSodaFinds() {
+        yes("sodas", "Sam's Choice Cola Soda, Bottle", "Cola", "Sam's Choice")
+        yes("sodas", "Summit Cola, 2 Liter Bottle", "Cola", "Summit")
+        yes("diet sodas", "Diet Coke, 12 fl oz, 35-count", "Cola", "Coca-Cola")
+        no("sodas", "French Market Sparkling Lemonade", "Sodas & Mixers", "Trader Joe's")
+    }
+    func testIceCreamAndBakingSodaToothpasteAreNotLetInWithCreamSoda() {
+        no("soda", "Breyers Cream Soda Float Ice Cream", "Ice Cream", "Breyers")
+        no("baking soda", "Arm & Hammer Baking Soda Cream Toothpaste", "Toothpaste", "Arm & Hammer")
+    }
+    func testBakingSodaSodaCrackersSeltzerAndLemonadeAreNotSoda() {
+        no("soda", "Arm & Hammer Pure Baking Soda", "Baking Soda", "Arm & Hammer")
+        no("soda", "Keebler Export Soda Crackers Tin", "Crackers", "Keebler")
+        no("soda", "Polar Seltzer Sparkling Seltzer Water", "Sparkling Water", "Polar")
+        no("soda", "French Market Sparkling Lemonade", "Sodas & Mixers", "Trader Joe's")
+        no("baking soda", "Coca-Cola Cola", "Cola", "Coca-Cola")
+        no("club soda", "Pepsi Cola", "Cola", "Pepsi")
+    }
+    func testIceGlazedWingsAreRawWings() {
+        yes("chicken wings", "Great Value Chicken Party Wings, Flats & Drummettes, Ice Glazed", "Frozen Chicken Wings", "Great Value")
+        no("chicken wings", "Jumbo BBQ Glazed Wings", "Chicken Wings")
+    }
+
+    // MARK: Valentine's Day
+
+    func testAFoodFlavouredWithChocolateIsNotChocolate() {
+        no("chocolate", "Dolce Mia Chocolate Dream Italian Dessert Collection, 12.7 oz, 6-count", "Other Bakery Desserts")
+        no("chocolate", "Chocolate Brooklyn Babka", "Sweet Stuff", "Trader Joe's")
+        no("chocolate", "Northgate Market Rosca De Chocolate", "Other Bakery Desserts")
+        no("chocolate", "Chocolate Mascarpone", "Cream and Creamy Cheeses", "Trader Joe's")
+        no("chocolate", "Dipped Chocolate Deli Pop", "Other Bakery Desserts")
+        no("chocolate", "Oishi Chocolate Pillows", "Packaged Cookies")
+        no("chocolate", "Dark Chocolate Mini Grahams")
+        no("chocolate", "Organic Premium Hot Chocolate")
+        no("chocolate", "Cortes Embajador Sweet Baking Chocolate", "Baking Bars")
+    }
+    func testChocolateCandyIsChocolate() {
+        yes("chocolate", "Hershey's Milk Chocolate XL, Candy Bar, 4.4 oz (16 Pieces)", "Chocolate Candies", "Hershey's")
+        yes("chocolate", "Hershey's Milk Chocolate Snack Size, Candy Bag, 10.35 oz", "Chocolate Candies", "Hershey's")
+        yes("chocolate", "Dove PROMISES Holiday Gifts Milk Chocolate Candy Christmas", "Chocolate Candies", "Dove")
+        yes("chocolate", "Hershey's NUGGETS Milk Chocolate Candy Share Pack, 9.2 oz", "Chocolate Candies", "Hershey's")
+        yes("chocolate", "M&M's Milk Chocolate Candy, 62 oz Jar", "Chocolate Candies", "M&M's")
+        yes("chocolate", "Lindt Lindor Assorted Chocolate Candy Truffles", "Chocolate Candies", "Lindt")
+        yes("milk chocolate", "Hershey's Milk Chocolate Candy Bar", "Chocolate Candies", "Hershey's")
+        yes("dark chocolate", "Lindt Excellence 85% Cocoa Dark Chocolate Candy Bar", "Chocolate Candies", "Lindt")
+    }
+    func testLongerChocolateSearchesAndStoreBrandChocolateAreUnchanged() {
+        yes("chocolate", "Choceur Dark Chocolate", "Chocolate Candies", "Choceur")
+        yes("chocolate", "Tony's Chocolonely Dark Chocolate", "Chocolate Candies")
+        yes("chocolate", "Milk Chocolate Bar")
+        yes("baking chocolate", "Cortes Embajador Sweet Baking Chocolate", "Baking Bars")
+        yes("hot chocolate", "Organic Premium Hot Chocolate")
+        yes("chocolate chips", "Semi-Sweet Chocolate Chips", "Chocolate Chips")
+        yes("chocolate cake", "Chocolate Cake", "Bakery Cakes")
+        no("chocolate milk", "Milkita Chocolate Milk Candy", "Chewy Candies")
+    }
+    func testAFrozenOrDriedBerryIsNotTheFreshFruit() {
+        no("strawberries", "Great Value Whole Strawberries", "Frozen Strawberries", "Great Value")
+        no("strawberries", "Member's Mark Sliced Strawberries", "Frozen Strawberries")
+        no("strawberries", "Signature SELECT Strawberries & Bananas, Sliced", "Frozen Fruit Mixes")
+        no("strawberries", "Karen's Naturals Organic Just Strawberries", "Dried Berries")
+        no("blueberries", "Kirkland Signature Organic Blueberries, 3 lbs", "Frozen Blueberries")
+        no("strawberries", "Sliced Strawberries", "", oz: 48)
+    }
+    func testFreshBerriesCutOrNotAndAnAskedForForm() {
+        yes("strawberries", "Strawberries Package", "Strawberries")
+        yes("strawberries", "Limited Edition Fresh Strawberries", "Strawberries")
+        yes("strawberries", "Metropolitan Market Sliced Strawberries", "Strawberries", oz: 16)
+        yes("frozen strawberries", "Great Value Whole Strawberries", "Frozen Strawberries", "Great Value")
+        yes("dried cranberries", "Ocean Spray Craisins Dried Cranberries", "Dried Berries", "Ocean Spray")
+        yes("raisins", "Sun-Maid Raisins", "Raisins", "Sun-Maid")
+    }
+    func testPreservesAndYoghurtAreNotStrawberries() {
+        no("strawberries", "Strawberry Preserves made with Fresh Strawberries", "Nut Butters & Fruit Spreads", "Trader Joe's")
+        no("strawberries", "Strawberry Rhubarb Yoghurt")
+        no("strawberries", "Strawberry Soft Licorice")
+        no("apricots", "Organic Apricot Preserves", "Nut Butters & Fruit Spreads", "Trader Joe's")
+        yes("candy", "YumEarth Organic Gluten Free Licorice, Strawberry", "Licorice Candy")
+        yes("strawberries", "Strawberries 1 Lb", "Fruits", "Trader Joe's")
+        yes("strawberry preserves", "Smucker's Strawberry Preserves", "Fruit Preserves", "Smucker's")
+    }
+    func testAGlassALipstickACookingWineAndASauceAreNotWine() {
+        no("wine", "Mainstays Cachet Stemless Glass", "Wine Glasses", "Mainstays")
+        no("wine", "Revlon Lip Liner, Longwear, Wine 670", "Lip Liner", "Revlon")
+        no("wine", "Wine Cooking Red")
+        no("wine", "Red Wine Jus")
+        yes("champagne flutes", "Mainstays Champagne Flute", "Champagne Glasses", "Mainstays")
+        yes("wine glasses", "Mainstays Stemless Wine Glasses", "Wine Glasses", "Mainstays")
+    }
+    func testAWineNamedByItsGrapeIsWine() {
+        yes("wine", "Kirkland Signature Cabernet Sauvignon, 3 L", "Cabernet Sauvignon", "Kirkland Signature")
+        yes("wine", "Franzia Crisp White", "White Blend", "Franzia")
+        yes("wine", "Charles Shaw Merlot", "Wine, Beer & Liquor", "Trader Joe's")
+        // "Extra Dry" is how sweet it is, not dry goods.
+        yes("wine", "Freixenet Cordon Negro Extra Dry Cava Sparkling White Wine", "Cava", "Freixenet")
+        no("wine", "Goya Dry White Cooking Wine", "Cooking Wine", "Goya")
+        no("wine", "Simpler Times Lager", "Wine, Beer & Liquor", "Trader Joe's")
+        no("wine", "Welch's Concord Grape Juice", "Grape Juice", "Welch's")
+    }
+    func testAFishCutAFrozenDinnerAndJerkyAreNotSteak() {
+        no("steak", "Fresh Catfish Steak", "Catfish Steaks")
+        no("steak", "Buffalo Steak", "Buffalo")
+        no("steak", "Shark Steak", "Shark")
+        no("steak", "Night Hawk Steak 'N Taters", "Other Frozen Entrees")
+        no("steak", "Jack Link's Extra Thick Cut Original Steak Strips", "Meat Jerky")
+        yes("steak", "Beef Heel Steak", "Beef Steak")
+        yes("steak", "Philly Gourmet Steaks, 100% Pure Beef, Sliced", "Frozen Steaks")
+        yes("steak", "Great Range Bison Ribeye Steak", "Bison")
+        yes("swordfish steak", "Swordfish Steak", "Swordfish Steaks")
+        // A whole cut and cubes are not steaks, though the store files them beside the steaks.
+        no("steak", "Kirkland Signature USDA Prime Beef Ribeye Whole Boneless", "Ribeye Steak", "Kirkland Signature")
+        no("steak", "Beef Round Cubes", "Cubed Steak")
+        yes("steak", "Tony's Fresh Market Delmonico Boneless Chuck", "Chuck Steak")
+    }
+    func testWhatAStoreFilesAwayFromItsFreshProduceIsNotTheFruit() {
+        no("strawberries", "Fanta Strawberry Soda Bottle", "Fruit Flavored Soda", "Fanta")
+        no("strawberries", "Mott's Strawberry Applesauce", "Applesauce", "Mott's")
+        no("cherries", "Sprouts Cherry Turnovers", "Turnovers", "Sprouts")
+        no("apples", "Apple AirTag (2nd generation), 4-pack", "Item Trackers", "Apple")
+        no("oranges", "Dozen Orange Roses", "Fresh Cut Roses")
+        no("lemons", "Bonne Maman Lemon Curd", "Fruit Curds", "Bonne Maman")
+        no("limes", "Kikkoman Ponzu, Lime", "Other Sauces", "Kikkoman")
+        // Fresh fruit answers from every fresh aisle, and from a store that names none.
+        yes("apples", "Honeycrisp Apple", "Honeycrisp Apples")
+        yes("apples", "Organic Gala Apples", "Fruits", "Trader Joe's")
+        yes("tomatoes", "Tomatoes on the Vine", "Tomatoes on the Vine")
+        yes("mandarins", "Sumo Citrus", "Mandarins")
+        yes("mandarins", "Organic Satsuma", "Satsuma")
+        yes("strawberries", "Organic Strawberries")
+        yes("strawberries", "Organic Strawberries", "Unclassifiable")
+        yes("strawberry soda", "Fanta Strawberry Soda Bottle", "Fruit Flavored Soda", "Fanta")
+    }
+    func testAFreshProduceAisleIsKnownByItsName() {
+        for c in ["Strawberries", "Hass Avocado", "Veggies", "Fruits", "Sweet Potatoes", "Baby Carrots", "Fresh Vegetables", "Bananas", "Yellow Onions", "Scallions", "Tomatoes on the Vine", "Cilantro"] { XCTAssertTrue(Units.freshProduceAisle(c), c) }
+        for c in ["Frozen Strawberries", "Canned Peaches", "Dried Berries", "Prepared Potatoes", "Boxed Potato Sides", "Apple Pie", "Potato Chips", "Fruit Flavored Soda", "Banana Milk", "Frozen Corn", "Item Trackers", "Fruit Snacks", "Peanuts", ""] { XCTAssertFalse(Units.freshProduceAisle(c), c) }
+        XCTAssertFalse(Units.freshProduceAisle(nil))
+    }
+    func testASoupPacketIsNotAsparagus() {
+        no("asparagus", "Maggi Sby Creamy Asparagus", "Instant Soup", "Maggi")
+        yes("asparagus", "White Asparagus", "Asparagus")
+    }
+    func testAnAisleThatOnlyStartsWithChocolateIsAnotherFood() {
+        no("chocolate", "Kroger Chocolate Pie", "Chocolate Pie")
+        no("chocolate", "Chocolate Covered Pretzels", "Chocolate Covered Pretzels")
+        no("chocolate", "Petit Chocolat Specialty Wine", "Chocolate Wine")
+    }
+    func testAPoundOfWholeStrawberriesFiledWithTheFreshOnesStaysATwoPoundBagAndAMixedBowlDoNot() {
+        yes("strawberries", "Whole Strawberries", "Strawberries", oz: 16)
+        no("strawberries", "Whole Strawberries", "", oz: 16)
+        no("strawberries", "Western Beef Whole Strawberries", "Strawberries", "Western Beef", oz: 32)
+        no("strawberries", "Strawberry, Tangerine & Grape Bowl", "Mixed Fruits")
+        yes("strawberries", "Gelson's Sliced Strawberries", "Mixed Fruits", "Gelson's")
+    }
+    func testTheCrockeryRuleLeavesTheOtherThingsKeptWithWineGlasses() {
+        yes("wine decanter", "Glass Wine Decanter", "Wine Glasses")
+        yes("cocktail glasses", "Libbey Martini Glasses", "Cocktail Glasses")
+    }
+    func testAGrenacheRoseIsWine() {
+        yes("wine", "Browne Family Vineyard, Grenache Rosé, Columbia Valley, 750 ml", "Grenache Rose")
+    }
+    func testACounterThatSellsMeatAndFishStillSellsSteak() {
+        yes("steak", "Beef Ribeye Steak", "Meat & Seafood")
+        no("steak", "Catfish Steak", "Meat & Seafood")
+    }
+
+    // MARK: sizes and prices
+
+    func testShrimpSoldWithItsSauceIsWeighedNotPoured() {
+        let tray = row("marianos", "Kroger® Medium Shrimp Small Tray with Cocktail Sauce", "11 oz", 5.99, brand: "Kroger", category: "Prepared Shrimp")
+        XCTAssertEqual(tray.dim, .weight)
+        XCTAssertEqual(tray.base, 11)
+        // Kroger's own shrimp cocktail states fluid ounces in the shrimp case.
+        let floz = row("kroger", "Kroger® Shrimp Cocktail with Cocktail Sauce", "7 fl oz", 6.99, brand: "Kroger", category: "Prepared Shrimp")
+        XCTAssertEqual(floz.dim, .weight)
+        XCTAssertEqual(floz.base, 7)
+        // Any food served with a sauce, not only shrimp.
+        for (store, name, size, price, category) in [("fredmeyer", "Dockside Classics Premium Crab Cakes with Cocktail Sauce 4 Count", "12 oz", 6.99, "Crab Cakes"),
+                                                     ("freshthyme", "Niman Ranch Pulled Pork with Barbecue Sauce", "14 oz", 9.69, "Prepared Pulled Pork"),
+                                                     ("kroger", "Chop House Sirloin Steak with Steakhouse Sauce", "10 oz", 12.99, "Sirloin Steaks"),
+                                                     ("x", "Cooked Shrimp with Rémoulade Sauce", "12 oz", 9.99, "Prepared Shrimp")] {
+            XCTAssertEqual(row(store, name, size, price, category: category).dim, .weight, name)
+        }
+        // A sauce, a marinade and the shrimp drink are still poured.
+        for (size, name) in [("21 oz", "Soy Vay Veri Veri Teriyaki Marinade and Sauce"), ("12 oz", "Heinz Zesty Cocktail Sauce"), ("14.5 oz", "Hunt's Tomato Sauce")] {
+            XCTAssertEqual(Units.coerceLiquid(Units.parseSize(size), name: name)?.dim, .volume, name)
+        }
+        XCTAssertEqual(row("caputos", "Camaronazo Tomato & Shrimp Cocktail, Spicy", "32 fl oz", 4.29, category: "Vegetable Juice").dim, .volume)
+    }
+
+    func testLosAngelessBestShrimpCocktailIsShrimpByThePound() {
+        let a = answer("shrimp cocktail", [
+            row("elsuper", "Camaronazo Cocktail, From Concentrate, Spicy, Tomato & Shrimp", "64 fl oz", 5.49, brand: "Camaronazo", category: "Bloody Mary Mixers"),
+            row("northgate", "Small Shrimp Cocktail", "19.6 oz", 10.49, category: "Prepared Shrimp", basis: .online),
+            row("aldi", "Fremont Fish Market Cooked Shrimp Ring with Cocktail Sauce", "16 oz", 8.99, brand: "Fremont Fish Market", category: "Frozen Whole Shrimp"),
+            row("ralphs", "Kroger® Medium Shrimp Small Tray with Cocktail Sauce", "11 oz", 6.99, brand: "Kroger", category: "Prepared Shrimp", basis: .online),
+        ])
+        XCTAssertEqual(a.dim, .weight)
+        XCTAssertEqual(a.order, ["northgate", "aldi", "ralphs"])
+    }
+
+    func testALinkThatNamesTheShrimpInSpanishNamesTheSameProduct() {
+        let p = row("cermak", "LARGE COCKTAIL SHRIMP", "per lb", 10.19, category: "Prepared Shrimp", soldBy: .lb, url: "https://www.instacart.com/products/22128856-camaron-cocido-per-lb")
+        XCTAssertNil(p.sizeConflict)
+    }
+
+    func testByWeightTwoCheapBigBagsDoNotVouchForEachOther() {
+        let boxes = [("aldi", "Savoritz Sourdough Rosemary Crackers", "5 oz", 2.99), ("aldi", "Savoritz Cranberry & Sea Salt Artisan Crisps", "5.3 oz", 4.29), ("jewel", "Carr's Table Water Crackers", "4.25 oz", 3.99), ("marianos", "Kii Naturals Artisan Crisps", "5.3 oz", 5.49)]
+            .map { row($0.0, $0.1, $0.2, $0.3, category: "Crackers") }
+        let bag = row("superiorgrocers", "La Moderna Animalitos Animal Crackers", "1 kg", 2.19, category: "Packaged Cookies"), other = row("northgate", "Gamesa Animalitos Crackers", "1 kg", 2.29, category: "Packaged Cookies")
+        let a = answer("crackers", boxes + [bag, other])
+        XCTAssertEqual(a.dim, .weight)
+        XCTAssertEqual(a.order.first, "aldi")
+        XCTAssertEqual(flagged(boxes + [bag, other], .weight)[4].implausible?.sizeOutlier, true)
+    }
+
+    func testACountGradeIsNotASizeAndARangeStillIsOne() {
+        for (text, amount, unit) in [("Cooked Shrimp Ring 31-37 16 oz", 16.0, "oz"), ("Cooked Shrimp 26-30 2 lb", 2.0, "lb"), ("Raw Shrimp 16-20 32 oz", 32.0, "oz")] {
+            let p = Units.parseSize(text)
+            XCTAssertEqual(p?.amount, amount, text)
+            XCTAssertEqual(p?.unit, unit, text)
+            XCTAssertEqual(p?.range, false, text)
+        }
+        let ring = row("meijer", "Frederik's by Meijer Cooked Shrimp Ring 31-37 16 oz", "16 oz", 9.99, category: "Frozen Whole Shrimp")
+        XCTAssertNil(ring.sizeConflict)
+        XCTAssertEqual(ring.base, 16)
+        XCTAssertEqual(row("kowalskis", "Autumnwood Farm Homogenized Whole Milk", "1 Half Gallon", 5.89).base, 64)
+        for (text, amount, range) in [("12-14 oz", 12.0, true), ("12 to 14 oz", 12.0, true), ("YOUNG TURKEY 10 16LB", 10.0, true), ("Turkey. 20 24 Pounds", 20.0, true), ("1 1/2 lb", 1.5, false)] {
+            let p = Units.parseSize(text)
+            XCTAssertEqual(p?.amount, amount, text)
+            XCTAssertEqual(p?.range, range, text)
+        }
+    }
+
+    func testKeyFoodsEightOunceCheddarIsNotAPricePerPound() {
+        let perLb = row("keyfood", "Urban Meadow Extra Sharp Cheddar Cheese", "per lb", 1.99, brand: "Urban Meadow", category: "Cheddar", soldBy: .lb)
+        let pack = row("keyfood", "Urban Meadow Extra Sharp Cheddar Cheese", "8 oz", 1.99, brand: "Urban Meadow", category: "Cheddar")
+        let rows = [perLb, pack, row("aldi", "Happy Farms Colby Jack Cheese", "16 oz", 2.98, category: "Cheese Blend"), row("walmart", "Great Value Sharp Cheddar Cheese", "8 oz", 1.97, category: "Cheddar")]
+        let a = answer("cheese", rows)
+        XCTAssertEqual(a.stores["keyfood"]?.product.key, pack.key)
+        XCTAssertEqual(a.order.first, "aldi")
+        XCTAssertEqual(flagged(rows, .weight)[0].implausible?.packagePrice, true)
+        XCTAssertNil(flagged(rows, .weight)[1].implausible)
+        // A price per pound beside a package of another price, or with an estimated weight, stands.
+        let beef = [row("keyfood", "Fresh Ground Beef 80% Lean", "per lb", 4.99, category: "Ground Beef", soldBy: .lb), row("keyfood", "Fresh Ground Beef 80% Lean", "12 oz", 5.49, category: "Ground Beef")]
+        let ribeye = [row("keyfood", "Boneless Ribeye Steak", "per lb", 9.99, category: "Beef Steak", soldBy: .lb, estPkg: 8.4), row("keyfood", "Boneless Ribeye Steak", "13 oz", 9.99, category: "Beef Steak")]
+        XCTAssertNil(flagged(beef, .weight)[0].implausible)
+        XCTAssertNil(flagged(ribeye, .weight)[0].implausible)
+    }
+
+    func testAPackLineOverASizeThatIsAlreadyTheWholePack() {
+        // Six packets that add up to the stated size are not counted six times.
+        let schar = row("naturalgrocers", "Schar Table Crackers", "7.4 oz", 6.79, category: "Crackers", pack: "6 x 7.4 oz", url: "https://www.instacart.com/products/1-schar-table-crackers-gluten-free-6-pack-1-2-oz")
+        XCTAssertEqual(schar.base, 7.4)
+        XCTAssertNil(schar.sizeConflict)
+        let spindrift = row("cermak", "Spindrift Unsweetened Strawberry Lemonade Sparkling Water", "96 fl oz", 10.19, category: "Sparkling Water", pack: "8 x 96 fl oz",
+                            url: "https://www.instacart.com/products/24505983-spindrift-sparkling-water-strawberry-lemonade-8-pack-12-fl-oz?retailerSlug=cermak-fresh-market")
+        XCTAssertEqual(spindrift.base, 96)
+        XCTAssertNil(spindrift.sizeConflict)
+        XCTAssertEqual(row("freshmarket", "Fever-Tree Pineapple Ginger Beer Soda, 4-pack, 6.76oz Bottle, 0.0% ABV", "27.2 fl oz", 7.89, pack: "4 x 27.2 fl oz").base, 27.2)
+        XCTAssertEqual(row("groceryoutlet", "7UP Lime Lemon Soda, 7.5 fl oz mini cans, 10 pack", "75 fl oz", 6.49, pack: "10 x 75 fl oz").base, 75)
+        // A line over the size of one package is still multiplied.
+        XCTAssertEqual(row("samsclub", "Honey Maid Honey Graham Crackers, 4 Pack", "14.4 oz", 13.99, category: "Graham Crackers", pack: "4 x 14.4 oz", url: "https://www.instacart.com/products/1-honey-maid-graham-crackers-4-pack-14-4-oz").base, 57.6)
+        XCTAssertEqual(row("groceryoutlet", "Matua Cooler Sauvignon Blanc Sparkling White Wine, New Zealand, 4-Pack Aluminum Can", "8.4 fl oz", 4.99, category: "Wine-Based Cocktails", pack: "4 x 8.4 fl oz",
+                           url: "https://www.instacart.com/products/29803029-matua-sauvignon-blanc-kiwi-cooler-4-pack").base ?? 0, 33.6, accuracy: 1e-9)
+        XCTAssertEqual(row("aldi", "Sprite Lemon Lime Soda, 12 Pack", "12 oz", 8.1, category: "Lemon & Lime Soda", pack: "12 x 12 oz").base, 144)
+        XCTAssertEqual(row("x", "Coca-Cola Soda, 12 fl oz Cans, 12 Pack", "12 fl oz", 8.1, pack: "12 x 12 fl oz").base, 144)
+    }
+
+    func testAPackCountedTwiceIsNotAStoresPrice() {
+        func at(_ store: String, _ name: String, _ size: String, _ price: Double, _ pack: String? = nil) -> Product { row(store, name, size, price, pack: pack) }
+        let pack = at("sprouts", "Momofuku Sweet & Spicy Noodles 4 Pack", "14.11 oz", 11.49, "4 x 14.11 oz"), egg = at("sprouts", "Sprouts Organic Wide Egg Noodles", "16 oz", 3.49)
+        XCTAssertEqual(pack.size, "4 × 14.11 oz")
+        let rows = [pack, at("sprouts", "Momofuku Sweet & Spicy Noodles Single Packet", "3.53 oz", 3.99), egg]
+        XCTAssertEqual(answer("noodles", rows).stores["sprouts"]?.product.id, egg.id)
+        XCTAssertEqual(flagged(rows, .weight)[0].implausible?.packTotal, true)
+        // One of the four weighs what the single weighs; a club's case of butter; two pounds for two half pounds.
+        let right = at("samsclub", "Momofuku Sesame Miso Noodles 4 Pack", "3.62 oz", 11.49, "4 x 3.62 oz")
+        XCTAssertEqual(answer("noodles", [right, at("samsclub", "Momofuku Sesame Miso Noodles Single Packet", "3.62 oz", 3.99)]).stores["samsclub"]?.product.id, right.id)
+        let butter = at("samsclub", "Member's Mark Salted Sweet Cream Butter Sticks 4 Pack", "16 oz", 11.88, "4 x 16 oz")
+        XCTAssertEqual(answer("butter", [butter, at("samsclub", "Member's Mark Salted Butter", "4 oz", 11.64)]).stores["samsclub"]?.product.id, butter.id)
+        let two = at("samsclub", "Kraft Shredded Cheddar Cheese 2 Pack", "16 oz", 8.99, "2 x 16 oz")
+        XCTAssertEqual(answer("shredded cheddar cheese", [two, at("samsclub", "Kraft Shredded Cheddar Cheese", "8 oz", 4.49)]).stores["samsclub"]?.product.id, two.id)
+    }
+
+    func testSalsaAndSourCreamInOuncesAreWeightsAndAHotSauceIsPoured() {
+        for (name, size, category) in [("Salsa Autentica", "12 Oz", "Salsa & Hot Sauce"), ("Pico de Gallo Salsa Mild", "12 Oz", "Salsa & Hot Sauce"), ("Fresh Thyme Market Tequila Lime Salsa", "16 oz", "Salsas"),
+                                       ("Straus Family Creamery Organic Sour Cream made with organic milk and enzymes", "8 oz", "Sour Cream"), ("Ludwig Dairy 18% Milk Fat Sour Cream", "8 oz", "Sour Cream")] {
+            XCTAssertEqual(row("x", name, size, 2.49, category: category).dim, .weight, name)
+        }
+        for (name, size, category) in [("Sriracha Sauce", "18 Oz", "Salsa & Hot Sauce"), ("Salsa Huichol Hot Sauce", "6.5 oz", "Hot Sauces"), ("Hot Mama Salsa Hot Chili Oil", "9 oz", "Chili Oil"), ("Salsa Huichol Black", "6.4 fl oz", "Hot Sauces")] {
+            XCTAssertEqual(row("x", name, size, 2.49, category: category).dim, .volume, name)
+        }
+        // Jewel's "16 fl oz" at $1.99 is the 8 oz tub: as 16 oz it would be half the true price.
+        XCTAssertNil(row("jewel", "Lucerne Sour Cream", "16 fl oz", 1.99, category: "Sour Cream", url: "https://www.instacart.com/products/7218-lucerne-sour-cream-8-oz").unitPrice(.weight))
+    }
+
+    func testOneAvocadoIsOneAvocadoAndABagOfThemIsNot() {
+        func perEach(_ store: String, _ name: String, _ size: String, _ price: Double, _ category: String? = "Hass Avocado") -> Double? { row(store, name, size, price, category: category).unitPrice(.count)?.perBase }
+        XCTAssertEqual(perEach("x", "Hass Large Avocado", "1 avocado", 0.73), 0.73)
+        XCTAssertEqual(perEach("wholefoods", "Medium Hass Avocado", "", 0.69, nil), 0.69)
+        XCTAssertEqual(row("wholefoods", "Medium Hass Avocado", "", 0.69).sizeSource, "derived")
+        XCTAssertNil(perEach("x", "Medium Hass Avocado", "", 0.69, nil))
+        XCTAssertNil(perEach("wholefoods", "Hass Avocado Bag", "", 3.88, nil))
+        XCTAssertNil(perEach("x", "Red Onions", "1 onion", 3.46, "Red Onions"))
+        XCTAssertNil(perEach("bjs", "Hass Avocados", "each", 8.89))
+        XCTAssertEqual(perEach("x", "Large Avocados, each", "each", 0.55), 0.55)
+        XCTAssertEqual(perEach("x", "Avocado", "1 each", 5.99), 5.99)
+        XCTAssertNotNil(perEach("x", "Large Avocado Hass Variety, 5-count", "each", 10.56))
+    }
+
+    func testTheOuncesAgainInTheSlugAreNotACount() {
+        func size(_ name: String, _ stated: String, _ category: String, _ slug: String) -> String { row("x", name, stated, 3.99, category: category, url: "https://www.instacart.com/products/27574649-\(slug)").size }
+        XCTAssertEqual(size("Calidad Round Yellow Corn Tortilla Chips, Jumbo Size, 24 Ounce Bag", "24 oz", "Tortilla Chips", "calidad-nachos-round-tortilla-chips-24-ct"), "24 oz")
+        XCTAssertEqual(size("Meijer Flaky Butter Crescent Rolls 8 oz", "8 oz", "Pastry Doughs", "meijer-flaky-butter-flavored-crescent-rolls-8-ct"), "8 oz · 8 ct")
+        XCTAssertEqual(size("Potato Chips Multipack, 18 Ounce", "18 oz", "Variety Pack Chips", "potato-chips-18-ct"), "18 oz · 18 ct")
+        XCTAssertEqual(size("Flour Tortillas 10 oz", "10 oz", "Tortillas", "flour-tortillas-10-ct"), "10 oz · 10 ct")
+    }
+
+    func testKitchenToolsAndFlavouredSnacksAreNotTheFood() {
+        no("avocados", "Avocado Slicer Green")
+        no("cheese", "Cheese Slicer")
+        yes("avocado slicer", "Avocado Slicer Green")
+        yes("avocados", "Medium Hass Avocado")
+        no("sour cream", "World's Puffiest Sour Cream & Onion Corn Puffs", "Chips, Crackers & Crunchy Bites")
+        yes("sour cream chips", "Lay's Sour Cream & Onion Potato Chips", "Potato Chips")
+        yes("sour cream", "Daisy Sour Cream", "Sour Cream")
+        no("salsa", "Casa Mamita Salsa Con Queso", "Shelf Stable Queso Dip")
+        yes("salsa con queso", "Casa Mamita Salsa Con Queso", "Shelf Stable Queso Dip")
+    }
+
+    func testABigPackageAnotherStoreSellsAsCheaplyIsNotASizeTypedWrong() {
+        let bottles = [("vons", "Barefoot Red Wine", 9.99), ("ralphs", "Bogle Red Wine", 10.99), ("gelsons", "Meiomi Red Wine", 14.99), ("pavilions", "Decoy Red Wine", 15.99), ("aldi", "Winking Owl Red Wine", 10.99)]
+            .map { row($0.0, $0.1, "750 ml", $0.2, category: "Red Blend") }
+        let box = row("kroger", "Franzia Sunset Blush, Pink Wine, 5L", "5 L", 9.99, category: "Rose")
+        XCTAssertEqual(answer("wine", bottles + [box, row("fiesta", "Carlo Rossi Sweet Red Wine", "4 L", 10.99, category: "Red Blend")]).order.first, "kroger")
+        XCTAssertNotEqual(answer("wine", bottles + [box]).order.first, "kroger")
+        // Two stores' own 2 litre bottles vouch for each other; one catalogue entry at two stores does not.
+        func can(_ store: String, _ name: String, _ size: String, _ price: Double) -> Product { row(store, name, size, price, category: "Other Soda") }
+        let cans = ["a", "b", "c", "d", "e", "f"].enumerated().flatMap { i, s in [can(s, "Prebiotic Soda \(s)", "12 fl oz", 1.79 + Double(i) / 10), can(s, "Probiotic Soda \(s)", "12 fl oz", 1.89 + Double(i) / 10)] }
+        let bigK = can("kroger", "Big K Orange Soda", "2 L", 1.09)
+        let two = answer("soda", cans + [bigK, can("publix", "Publix Lemon Lime Soda", "2 L", 1.11)])
+        XCTAssertEqual(two.stores["kroger"]?.product.price, 1.09)
+        XCTAssertEqual(two.stores["publix"]?.product.price, 1.11)
+        XCTAssertNil(answer("soda", cans + [bigK]).stores["kroger"])
+        XCTAssertNil(answer("soda", cans + [bigK, can("ralphs", "Big K Orange Soda", "2 L", 1.09)]).stores["kroger"])
+    }
+}
+
+/// The last check of the winter lists' fixes (29 Dec 2026): what a saved watch finds. A product's Track button saves its name
+/// and its measure, for good. Port of test/qa-saved-watches-2026-12-29.test.js.
+final class SavedWatchTests: XCTestCase {
+    private func row(_ store: String, _ name: String, _ size: String, _ price: Double, _ category: String?, brand: String? = nil) -> Product {
+        ProductFactory.make(ProductInput(storeId: store, id: UUID().uuidString, name: name, brand: brand, sizeText: size, price: price, category: category, priceBasis: .shelf))!
+    }
+    private func watch(_ query: String, _ dim: Dim?, _ rows: [Product], include: [String] = [], exclude: [String] = []) -> (dim: Dim?, stores: [String: Compare.Best]) {
+        Compare.bestForWatch(query: query, results: Dictionary(grouping: rows, by: \.storeId), dim: dim, include: include, exclude: exclude)
+    }
+    private func score(_ q: String, _ name: String, _ category: String? = nil, _ brand: String? = nil) -> Double { Match.relevance(query: q, name: name, brand: brand, category: category) }
+    private func yes(_ q: String, _ name: String, _ category: String? = nil, _ brand: String? = nil, line: UInt = #line) { XCTAssertGreaterThanOrEqual(score(q, name, category, brand), Match.relevant, "\(q) <- \(name)", line: line) }
+    private func no(_ q: String, _ name: String, _ category: String? = nil, _ brand: String? = nil, line: UInt = #line) { XCTAssertLessThan(score(q, name, category, brand), Match.relevant, "\(q) <- \(name)", line: line) }
+    private var chunky: Product { row("traderjoes", "Organic Thick & Chunky Salsa", "16 Oz", 3.49, "Salsa & Hot Sauce") }
+
+    func testAWatchSavedInFluidOuncesIsStillFoundAtTheSamePricePerOunce() {
+        for (p, perOunce) in [(chunky, 3.49 / 16), (row("traderjoes", "Salsa Autentica", "12 Oz", 2.49, "Salsa & Hot Sauce"), 2.49 / 12),
+                              (row("traderjoes", "Cocktail Shrimp with Cocktail Sauce", "14 Oz", 13.99, "Appetizers"), 13.99 / 14),
+                              (row("marianos", "Kroger® Medium Shrimp Small Tray with Cocktail Sauce", "11 oz", 5.99, "Prepared Shrimp"), 5.99 / 11)] {
+            XCTAssertEqual(p.dim, .weight, p.name)
+            XCTAssertTrue(Compare.bestPerStore(query: p.name, results: [p.storeId: [p]], dim: .volume).stores.isEmpty, p.name)
+            let w = watch(p.name, .volume, [p])
+            XCTAssertEqual(w.dim, .weight, p.name)
+            XCTAssertEqual(w.stores[p.storeId]?.perBase ?? 0, perOunce, accuracy: 0.0001, p.name)
+        }
+    }
+
+    func testAWatchKeepsToItsMeasureWhileAStoreAnswersIt() {
+        let jar = row("samsclub", "Best Foods Real Mayonnaise", "64 fl oz", 12.43, "Mayonnaise")
+        let cheaper = row("groceryoutlet", "Simplygo Regular Mayonnaise", "30 oz", 2.99, "Mayonnaise")
+        XCTAssertEqual(Array(watch("mayonnaise", .volume, [jar, cheaper]).stores.keys), ["samsclub"])
+        XCTAssertEqual(Array(watch("mayonnaise", .volume, [cheaper]).stores.keys), ["groceryoutlet"])
+        XCTAssertTrue(watch("salsa", .volume, [chunky], exclude: ["organic"]).stores.isEmpty)
+        XCTAssertTrue(watch("salsa", .volume, [chunky], include: ["mild"]).stores.isEmpty)
+        XCTAssertFalse(watch("salsa", .volume, [chunky], include: ["organic"]).stores.isEmpty)
+    }
+
+    func testAWatchIsNeverMovedToACountNorAwayFromAWeightOrACount() {
+        let machine = row("costco", "Ninja Creami XL, 11-in-1 Ice Cream Maker with 3 XL Tubs", "1 each", 212.99, "Other Kitchen Appliances")
+        XCTAssertEqual(machine.dim, .count)
+        XCTAssertTrue(watch("ice cream", .volume, [machine]).stores.isEmpty)
+        let milk = row("jewel", "Lucerne Whole Milk", "1 gal", 3.49, "Plain Milk")
+        XCTAssertTrue(watch("milk", .weight, [milk]).stores.isEmpty)
+        XCTAssertTrue(watch("milk", .count, [milk]).stores.isEmpty)
+        XCTAssertTrue(watch("salsa", .count, [chunky]).stores.isEmpty)
+        XCTAssertEqual(watch("milk", nil, [milk]).dim, .volume)
+    }
+
+    /// Shown, not saved: turning a quart watch into pounds kept its target of $10, and said it had been hit (found in review).
+    func testAWatchAnsweredInTheOtherMeasureIsShownPerOunceWithItsTarget() {
+        func shown(_ unit: String?, _ target: Double?, _ dim: Dim?, is expected: DisplayUnit?, _ expectedTarget: Double?, line: UInt = #line) {
+            let s = Compare.watchShown(unit: unit, target: target, dim: dim)
+            XCTAssertEqual(s.unit, expected, line: line)
+            XCTAssertEqual(s.target, expectedTarget, line: line)
+        }
+        shown("gal", 45, .weight, is: .oz, 45 / 128)
+        shown("qt", 10, .weight, is: .oz, 10 / 32)
+        shown("floz", 0.3, .weight, is: .oz, 0.3)
+        shown("lb", 5, .volume, is: .floz, 5 / 16)
+        // In its own measure, or with nothing found today, it is what the shopper saved.
+        shown("gal", 45, .volume, is: .gal, 45)
+        shown("gal", 45, nil, is: .gal, 45)
+        // No unit yet: the first of the measure, as before. And no price per ounce says anything about a price per dozen.
+        shown(nil, nil, .weight, is: .oz, nil)
+        shown(nil, 2, nil, is: nil, 2)
+        shown("dozen", 3, .weight, is: .oz, nil)
+    }
+
+    func testTheEditFormSavesAConvertedUnitAndTargetOnlyWhenTheyAreChanged() {
+        let quart = Compare.WatchForm(unit: "qt", target: 10, answered: .weight, measure: .volume)
+        XCTAssertEqual(quart.unit, .oz)
+        XCTAssertEqual(quart.target, "0.3125")
+        XCTAssertEqual(quart.choices, [.oz, .lb, .kg])
+        XCTAssertTrue(quart.keepsSaved(unit: .oz, target: "0.3125"))
+        XCTAssertFalse(quart.keepsSaved(unit: .lb, target: "0.3125"))
+        XCTAssertFalse(quart.keepsSaved(unit: .oz, target: "0.25"))
+        XCTAssertEqual(Compare.WatchForm(unit: "gal", target: 45, answered: .weight, measure: .volume).target, "0.3516")
+        // In its own measure what is in the form is what is saved, touched or not.
+        let own = Compare.WatchForm(unit: "qt", target: 10, answered: .volume, measure: .volume)
+        XCTAssertEqual(own.unit, .qt)
+        XCTAssertEqual(own.target, "10.0")
+        XCTAssertEqual(own.choices, DisplayUnit.units(for: .volume))
+        XCTAssertTrue(own.keepsSaved(unit: .qt, target: "10.0"))
+        XCTAssertFalse(own.keepsSaved(unit: .qt, target: "12"))
+        // Pounds chosen on such a day, and no answer since: the unit it opens with is always one of its choices.
+        let pounds = Compare.WatchForm(unit: "lb", target: 3.2, answered: nil, measure: .volume)
+        XCTAssertEqual(pounds.unit, .floz)
+        XCTAssertEqual(pounds.target, "0.2")
+    }
+
+    func testTheEditFormSavesNoUnitNobodyChose() {
+        // Tracked from a product and first answered by weight: a new name saved pounds for good, under a card in ounces.
+        let first = Compare.WatchForm(unit: nil, target: nil, answered: .weight, measure: .volume)
+        XCTAssertEqual(first.unit, .oz)
+        XCTAssertTrue(first.keepsSaved(unit: .oz, target: ""))
+        XCTAssertFalse(first.keepsSaved(unit: .lb, target: ""))
+        XCTAssertFalse(first.keepsSaved(unit: .oz, target: "0.25"))
+        // Not checked yet: the everyday unit of its measure is offered.
+        XCTAssertEqual(Compare.WatchForm(unit: nil, target: nil, answered: nil, measure: .weight).unit, .lb)
+        XCTAssertEqual(Compare.WatchForm(unit: nil, target: nil, answered: nil, measure: .volume).unit, .gal)
+        XCTAssertEqual(Compare.WatchForm(unit: nil, target: nil, answered: nil, measure: nil).unit, .lb)
+        XCTAssertEqual(Compare.WatchForm(unit: nil, target: nil, answered: nil, measure: nil).choices, DisplayUnit.allCases)
+    }
+
+    func testAProductAnswersToItsOwnFullName() {
+        yes("Smoked Turkey Breast", "Smoked Turkey Breast", "Deli Turkey")
+        yes("Peas and Carrots", "Peas and Carrots", "Frozen Mixed Vegetables")
+        yes("Fresh Thyme Peas and Carrots", "Peas and Carrots", "Frozen Mixed Vegetables", "Fresh Thyme")
+        // A watch imported from the website's list has the first 100 characters of the name; the phone saves all of it.
+        let chowder = "Member’s Mark Shrimp & Corn Chowder Generous Amounts Of Tender Shrimp And Corn With Sweet Red Peppers And Diced Potatoes In A Creamy Tomato Broth With Sauteed Onions And Garlic Seasoned With A Cajun Spice Blend"
+        yes(String(chowder.prefix(100)), chowder, "Prepared Soups", "Member’S Mark")
+        yes(chowder, chowder, "Prepared Soups", "Member’S Mark")
+        no("turkey breast", "Smoked Turkey Breast", "Deli Turkey")
+        no("sweet potatoes", "Sweet Potatoes", "Canned Yams")
+        no("pumpkin spice latte", "Pumpkin Spice Latte", "Candles", "Yankee Candle")
+        yes("pumpkin spice latte candle", "Pumpkin Spice Latte Candle", "Candles", "Yankee Candle")
+        XCTAssertEqual(Match.relevance(query: "Smoked Turkey Breast", name: "Smoked Turkey Breast", category: "Deli Turkey", exclude: ["smoked"]), 0)
+        XCTAssertEqual(Match.relevance(query: "Smoked Turkey Breast", name: "Smoked Turkey Breast", category: "Deli Turkey", include: ["organic"]), 0)
+        XCTAssertLessThan(Match.relevance(query: "Smoked Turkey Breast", name: "Smoked Turkey Breast", category: "Deli Turkey", rank: 9, total: 10),
+                          Match.relevance(query: "Smoked Turkey Breast", name: "Smoked Turkey Breast", category: "Deli Turkey", rank: 0, total: 10))
+    }
+
+    func testJarsAndWhiteChocolateAskedForByName() {
+        yes("cocktail onions", "Mezzetta Cocktail Onions", "Pickled Vegetables", "Mezzetta")
+        yes("cocktail onions", "Sacla’ Italia Cocktail Onions", "Pickled Onion", "Sacla")
+        yes("sour cocktail onions", "Rouses Premium Sour Cocktail Onions", "Pickled Onion", "Rouses")
+        yes("sushi ginger", "The Ginger People Sushi Ginger", "Pickled Ginger", "The Ginger People")
+        yes("gari ginger", "Wel-Pac Sushi Ginger, Gari", "Pickled Ginger", "Wel-Pac")
+        yes("preserved cabbage", "Fan Sao Guang Kohlrabi Preserved Cabbage", "Pickled Vegetables", "Fan Sao Guang")
+        no("onions", "Mezzetta Cocktail Onions", "Pickled Vegetables", "Mezzetta")
+        no("ginger", "The Ginger People Sushi Ginger", "Pickled Ginger", "The Ginger People")
+        no("cabbage", "Fan Sao Guang Kohlrabi Preserved Cabbage", "Pickled Vegetables", "Fan Sao Guang")
+        yes("tomato and shrimp cocktail", "Camaronazo Tomato & Shrimp Cocktail, Original", "Vegetable Juice", "Camaronazo")
+        no("shrimp cocktail", "Camaronazo Tomato & Shrimp Cocktail, Original", "Vegetable Juice", "Camaronazo")
+        yes("white chocolate", "Ghirardelli Premium White Chocolate Baking Bar", "Baking Bars", "Ghirardelli")
+        yes("white chocolate", "Baker’s White Chocolate Premium Baking Bar", "Baking Bars", "Baker’s")
+        no("chocolate", "Ghirardelli Premium White Chocolate Baking Bar", "Baking Bars", "Ghirardelli")
+    }
+
+    /// Never stopped the phone; it stopped the website, whose tables answered to the word.
+    func testTheWordConstructorIsAWordLikeAnyOther() {
+        XCTAssertEqual(score("constructor", "Lucerne Whole Milk", "Plain Milk"), 0)
+        XCTAssertLessThan(score("milk", "Wooden Constructor Set", "Building Toys"), Match.relevant)
+    }
+}

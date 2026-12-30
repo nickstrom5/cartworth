@@ -6,7 +6,7 @@ import { BestBars } from '../charts.js';
 import { useStore, pref, setPref, openModal, getState } from '../store.js';
 import { runSearch, addWatch, addToList, go } from '../actions.js';
 import { money, money2, unitPrice, unitLabel, ago, shortDate, endsLabel, plural, shortPromo, BASIS_LABEL, BASIS_TITLE, BASIS_BADGE, linkDestination } from '../format.js';
-import { scoreItems, dominantDim, suggestUnit, unitFor, usesMember, flagImplausible, savingsClaim, tieBreak, standings, perLbAside, adBeatsBest, adTerms } from '/shared/compare.js';
+import { scoreItems, dominantDim, suggestUnit, unitFor, usesMember, flagImplausible, savingsClaim, tieBreak, byBestPrice, standings, perLbAside, adBeatsBest, adTerms } from '/shared/compare.js';
 import { refineChips, RELEVANT } from '/shared/match.js';
 import { displayUnitsFor, DISPLAY_UNITS, TYPICAL_TURKEY_LB } from '/shared/units.js';
 import { ProductDetail } from './product.js';
@@ -256,11 +256,11 @@ function Results({ search, settings }) {
       if (p.implausible) continue;
       if (!best[p.storeId] || p.cmp < best[p.storeId].cmp || (p.cmp === best[p.storeId].cmp && tieBreak(p, best[p.storeId]) < 0)) best[p.storeId] = p;
     }
-    const bestRows = Object.values(best).sort((a, b) => a.cmp - b.cmp || tieBreak(a, b));
+    const bestRows = Object.values(best).sort(byBestPrice);
     // Per-lb real matches the per-each headline cannot rank (a pumpkin by the pound): named, not hidden.
     const perLb = perLbAside(rows, dim, { prefs, answerFloor });
     const cmpSort = {
-      unit: (a, b) => (a.cmp ?? Infinity) - (b.cmp ?? Infinity) || b.score - a.score,
+      unit: (a, b) => (a.cmp ?? Infinity) - (b.cmp ?? Infinity) || (b === bestRows[0]) - (a === bestRows[0]) || b.score - a.score,
       price: (a, b) => (effPrice(a, prefs) ?? Infinity) - (effPrice(b, prefs) ?? Infinity),
       discount: (a, b) => (b.pctOff || 0) - (a.pctOff || 0) || (a.cmp ?? Infinity) - (b.cmp ?? Infinity),
       relevance: (a, b) => b.score - a.score,
@@ -573,6 +573,10 @@ export function ProductRow({ p, displayUnit, best, prefs, q, compact }) {
           class="badge warn"
           title=${p.implausible.placeholder
             ? 'A price this low per pound is a placeholder the store has not replaced with its real price. It is never counted as the best price.'
+            : p.implausible.packagePrice
+            ? 'This store sells the same product at the same price in a package of less than a pound, so this looks like the price of the package, not of a pound. It is never counted as the best price.'
+            : p.implausible.packTotal
+            ? 'This store sells one of these on its own, and by its weight the size on this pack is already the weight of the whole pack. The app reads it as the weight of each one, so the unit price is too low. It is never counted as the best price.'
             : `This works out ${p.implausible.ratio}\u00d7 the typical unit price for this search. Usually it means the listing's size is wrong, for example a multi-pack priced as one unit. Check the label before trusting it.`}
           >price looks wrong</span
         >`}

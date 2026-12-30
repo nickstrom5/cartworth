@@ -120,6 +120,10 @@ struct ProductDetailView: View {
                             kind: .bad,
                             text: bad.placeholder == true
                                 ? "A price this low per pound is a placeholder the store has not replaced with its real price. It is never counted as the best price."
+                                : bad.packagePrice == true
+                                ? "This store sells the same product at the same price in a package of less than a pound, so this looks like the price of the package, not of a pound. It is never counted as the best price."
+                                : bad.packTotal == true
+                                ? "This store sells one of these on its own, and by its weight the size on this pack is already the weight of the whole pack. The app reads it as the weight of each one, so the unit price is too low. It is never counted as the best price."
                                 : "This works out \(Units.trimNum(bad.ratio))× the typical unit price for this search. Usually that means the listing's size is wrong, for example a multi-pack priced as one unit. Check the label before trusting it."
                         )
                     }

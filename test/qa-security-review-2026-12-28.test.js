@@ -83,13 +83,16 @@ test('DEFECT: a query in another script, alone or mixed with Latin, gets a key o
   assert.doesNotThrow(() => key('牛奶\uD800'));
 });
 
-test('control: Latin queries keep their old keys, accented or not', () => {
+// Raised whenever a price is read differently (the notes beside it in src/search.js).
+const V = /^const CACHE_VERSION = (\d+);/m.exec(fs.readFileSync(path.join(ROOT, 'src/search.js'), 'utf8'))[1];
+
+test('control: Latin queries keep plain keys, accented or not', () => {
   const key = (q) => cacheKey('jewel', { type: 'instacart' }, '60618', q);
-  assert.equal(key('milk'), 'search:v20:jewel:instacart:60618:milk');
-  assert.equal(key('Whole Milk'), 'search:v20:jewel:instacart:60618:whole milk');
+  assert.equal(key('milk'), `search:v${V}:jewel:instacart:60618:milk`);
+  assert.equal(key('Whole Milk'), `search:v${V}:jewel:instacart:60618:whole milk`);
   assert.equal(key('café'), key('cafe'));
   assert.equal(key('jalapeño peppers'), key('jalapeno peppers'));
-  assert.equal(cacheKey('jewel', { type: 'instacart' }, '60618', 'milk', 60), 'search:v20:jewel:instacart:60618:milk:n60');
+  assert.equal(cacheKey('jewel', { type: 'instacart' }, '60618', 'milk', 60), `search:v${V}:jewel:instacart:60618:milk:n60`);
 });
 
 test('DEFECT: in-memory copies are dropped on the same schedule as the disk copies', async () => {

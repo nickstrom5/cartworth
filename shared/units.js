@@ -73,6 +73,18 @@ function packNotation(numText) {
   return a >= b || gcd(a, b) > 1;
 }
 
+/**
+ * Two numbers with no dash or "to" between them are a range only when they read as one: Martin's "YOUNG
+ * TURKEY 10 16LB" is 10 to 16 lb, but in "Shrimp Ring 31-37 16 oz" the 37 closes a count grade (31 to 37
+ * shrimp a pound) and in "1 0.5 gal" ("1 Half Gallon") the second number is the size. Meijer's ring read as
+ * 37 oz and was withheld (the New Year's run, 29 Dec 2026).
+ */
+function notARange(s, m) {
+  const gap = m[0].slice(m[1].length, m[0].indexOf(m[2], m[1].length));
+  if (/-|to/i.test(gap)) return false;
+  return parseNumber(m[2]) <= parseNumber(m[1]) || /\d\s?-$/.test(s.slice(0, m.index));
+}
+
 /** First size in `s` that is not a nutrition claim or pack notation. Same shape as String#match. */
 function matchSize(s) {
   SIZE_RE_ALL.lastIndex = 0;
@@ -81,6 +93,7 @@ function matchSize(s) {
     const u = lookupUnit(m[3]);
     if (u && u.dim === 'weight' && /^(?:g|gr|gm|grams?|mg)$/.test(u.key) && NUTRIENT_AFTER_RE.test(s.slice(m.index + m[0].length))) continue;
     if (packNotation(m[1]) || packNotation(m[2])) continue;
+    if (m[2] != null && notARange(s, m)) { SIZE_RE_ALL.lastIndex = m.index + m[0].indexOf(m[2], m[1].length); continue; }
     return m;
   }
   return null;
@@ -225,7 +238,9 @@ export function parseSize(input) {
   if (/^(?:1\s+)?(?:priced\s+)?per\s+(lb|pound|kg)\b/.test(lower) || /^(?:avg\.?\s*)?\/\s*lb$/.test(lower) || lower === 'lb' || lower === 'per lb') {
     return { dim: 'weight', base: null, amount: null, unit: 'lb', count: 1, perWeight: true, range: false, text: s };
   }
-  if (/^(?:1\s+)?each$|^ea\.?$|^1\s*ea\.?$/.test(lower)) {
+  // "1 avocado" is one avocado (Walmart's "Hass Large Avocado", $0.73, had no price at all). Not "1 onion":
+  // Walmart writes that on a $3.46 bag (the Big Game list, 29 Dec 2026).
+  if (/^(?:1\s+)?each$|^ea\.?$|^1\s*ea\.?$|^1\s+avocado$/.test(lower)) {
     return { dim: 'count', base: 1, amount: 1, unit: 'each', count: 1, perWeight: false, range: false, text: s };
   }
   // A bare volume unit is one of it: Weis states its "Dairy Star Heavy Whipping Cream" as just "qt"
@@ -549,11 +564,41 @@ const SOLID_RE = /\b(gelatin|jell-?o|bites?|bars?|cookies?|candy|chips?|cheese|c
 const BREAD_GRAVY_RE = /\b(?:grav(?:y|ies)|stuffing|croutons?|cornbread|rolls?|buns?)\b/i;
 const POURED_RE = /\b(?:sauces?|creamers?|syrups?)\b/i;
 
+// What a food comes with is not what it is: "Cooked Shrimp With Cocktail Sauce, 12 oz" is 12 oz of
+// shrimp, and was read as 12 fl oz because of the sauce, so ACME's, Jewel's and Kroger's shrimp trays
+// had no price per pound (the New Year's run, 29 Dec 2026). The product's own name only,
+// and after "and" only cocktail sauce: "Soy Vay Teriyaki Marinade and Sauce" is poured.
+// Accented words count ("with Rémoulade Sauce"), as they do for the iPhone's \w.
+const SERVED_WITH_SAUCE_RE = /,?\s*(?:\bwith\b|\bw\/)\s*(?:[\p{Alphabetic}\p{M}\p{Nd}\p{Pc}'-]+\s+){0,3}?sauce\b.*$|,?\s*(?:\band\b|&)\s*cocktail\s+sauce\b.*$/iu;
+const SAUCE_ITSELF_RE = /\b(?:sauces?|marinades?|dressings?|ketchup|catsup|mayo(?:nnaise)?)\b/i;
+const withoutServedSauce = (name, ownName) => {
+  const own = String(ownName || ''), all = String(name || '');
+  if (!all.startsWith(own)) return all;
+  const food = own.replace(SERVED_WITH_SAUCE_RE, '') + all.slice(own.length);
+  return SAUCE_ITSELF_RE.test(food) ? all : food; // a marinade, or anything in a sauce aisle, is the sauce
+};
+// Salsa and sour cream are sold by net weight, whatever else the label or the aisle says. Trader Joe's files
+// its salsas under "Salsa & Hot Sauce", so every "12 Oz" jar was 12 fl oz and only "Corn and Chile Tomato-less
+// Salsa" ('corn') kept a price per pound; "Tequila Lime Salsa" and "Sour Cream made with organic milk" the same
+// (the Big Game list, 29 Dec 2026). The product's own name only, and not a hot sauce, a dip or a chili oil.
+// Only ounces are kept: a size stated in fluid ounces is left alone, because Jewel's and Safeway's "Lucerne Sour
+// Cream", "16 fl oz" at $1.99, is the 8 oz tub (its URL, and the same product in eight other listings).
+const SALSA_RE = /\b(?:salsas?|pico de gallo)\b/i;
+const NOT_SALSA_RE = /\b(?:sauces?|oil|picante|chamoy|soya|dressings?|marinades?|vinegar|juice)\b/i;
+const SOUR_CREAM_RE = /\bsour cream\b/i;
+const NOT_SOUR_CREAM_RE = /\b(?:dips?|sauces?|dressings?|ranch)\b/i;
+const aisleOf = (name, ownName) => (String(name || '').startsWith(String(ownName || '')) ? String(name || '').slice(String(ownName || '').length) : '');
+function spoonedSolid(name, ownName) {
+  const own = String(ownName || ''), aisle = aisleOf(name, ownName);
+  if (SOUR_CREAM_RE.test(own)) return !NOT_SOUR_CREAM_RE.test(own);
+  return SALSA_RE.test(own) && !NOT_SALSA_RE.test(own) && (!NOT_SALSA_RE.test(aisle) || SALSA_RE.test(aisle));
+}
 /** `name` is the label and aisle together; `ownName` the product's own name where they differ. */
 export function coerceLiquid(size, name, ownName = name) {
   if (!size || size.dim !== 'weight' || size.perWeight) return size;
   if (!['oz', 'ounce', 'ounces', 'onz'].includes(size.unit)) return size;
-  if (!(looksLiquid(name) || OWN_NAME_CREAM_RE.test(String(ownName || ''))) || SOLID_RE.test(String(name || ''))) return size;
+  if (spoonedSolid(name, ownName)) return size;
+  if (!(looksLiquid(withoutServedSauce(name, ownName)) || OWN_NAME_CREAM_RE.test(String(ownName || ''))) || SOLID_RE.test(String(name || ''))) return size;
   if (BREAD_GRAVY_RE.test(String(name || '')) && !POURED_RE.test(String(ownName || ''))) return size;
   return { ...size, dim: 'volume', unit: 'floz', liquidCoerced: true };
 }
@@ -583,8 +628,13 @@ const CAN_SIGNAL_RE = /\b(?:canned|cans?|solid pack|condensed)\b/i;
 // or energy drink "can" would have been read as a can of pumpkin. A packing medium ("Cut Sweet Potatoes
 // in Syrup") is not a drink, so it is set aside before the test, as looksLiquid does.
 const NOT_CANNED_SOLID_RE = /\b(?:spice|latte|creamer|coffee|cold brew|energy|beer|ale|lager|hard|cocktails?|martini|vodka|rum|whiske?y|tequila|mule|spritz|sparkling|water|cartons?|juice|drinks?|beverages?|protein|smoothies?|shakes?|syrup|milk|soda|seltzer|kombucha|cider|wine|tea|oil|vinegar|broth|stock|nectar|pouch(?:es)?|baby|kefir|yog(?:h)?urt|ice cream|ice|frozen|eggnog|nog|bisque|lentils?|paint|acrylic|soap|lotion|cleanser|moisturi[sz]er|creme|candle|refill|pickled)\b/i;
+// Shrimp from the shrimp case, stated in fluid ounces: Kroger's "Shrimp Cocktail" is "7 fl oz" where
+// other stores state "oz". The aisle must say shrimp (the tomato-and-shrimp drink is in Vegetable Juice).
+const SHRIMP_RE = /\bshrimps?\b/i;
 export function coerceSolid(size, name, ownName = name) {
   if (!size || size.dim !== 'volume' || size.perWeight || size.unit !== 'floz') return size;
+  const own = String(ownName || ''), whole = String(name || '');
+  if (SHRIMP_RE.test(own) && whole.startsWith(own) && SHRIMP_RE.test(whole.slice(own.length)) && !looksLiquid(withoutServedSauce(name, ownName))) return { ...size, dim: 'weight', unit: 'oz', solidCoerced: true };
   const all = String(name || '').replace(PACKING_MEDIUM_RE, ' ');
   if (!CANNED_SOLID_RE.test(String(ownName || '')) || !CAN_SIGNAL_RE.test(all) || NOT_CANNED_SOLID_RE.test(all)) return size;
   return { ...size, dim: 'weight', unit: 'oz', solidCoerced: true };
@@ -647,6 +697,16 @@ const NOT_ONE_PIECE_RE = /\b(juice|bread|chips?|sauce|dried|frozen|canned|jar|sa
 // stated "1 each", was weighed as one fresh onion and was Portland's and Boise's best french fried
 // onions at an estimated $7.98/lb; "Avocado Rolls", "Garlic Dinner Rolls" and "White Onion Dinner
 // Rolls" were weighed as avocados, garlic and onions (every cached answer re-scored, 19 Nov 2026).
+
+// A fresh produce aisle, by its own name: it ends in the fruit, vegetable or herb ("Hass Avocado", "Sweet Potatoes",
+// "Veggies"), and nothing in it says that was cooked, dried or put in a can. The stores share Instacart's aisle names;
+// these are the 350 fresh ones of the 2,300 captured by 29 Dec 2026. "Pepper" alone is the spice.
+const PRODUCE_AISLE_RE = /(?:^| )(?:fruits?|vegetables?|veggies|produce|herbs?|[a-z]*berr(?:y|ies)|mandarin(?:e?s?|quat)|clementines?|tangerines?|tangelos?|satsumas?|bananas?|plantains?|apples?|oranges?|lemons?|limes?|grapefruits?|pomelos?|pummelos?|melogolds?|avocados?|mango(?:e?s)?|pears?|peach(?:es)?|nectarines?|plums?|apricots?|kiwis?|grapes?|cherr(?:y|ies)|pineapples?|[a-z]*melons?|papayas?|pomegranates?|figs?|dates|persimmons?|guavas?|coconuts?|dragonfruit|jackfruit|tomato(?:es)?|tomatoes on the vine|potato(?:es)?|yams?|onions?|shallots?|scallions?|leeks?|garlic|ginger|lemongrass|peppers|banana pepper|chil(?:es|is)|corn|carrots?|celery|cucumbers?|zucchini|squash(?:es)?|pumpkins?|eggplants?|artichokes?|asparagus|broccoli|broccolini|cauliflower|cabbages?|choy(?: sum)?|kale|spinach|lettuces?|[a-z]*greens|chards?|mushrooms?|beans?|peas|okra|beets?|turnips?|parsnips?|radish(?:es)?|rutabagas?|sprouts?|cilantro|parsley|basil|mint|dill|rosemary|thyme|sage|taro|root)$/;
+const PROCESSED_AISLE_RE = /\b(?:canned|frozen|dried|dehydrated|pickled|prepared|boxed|packaged|minced|fried|baked|refried|roasted|crushed|sun|covered|candied|jelly|wheat|snacks?|nuts|curd)\b/;
+export function freshProduceAisle(category) {
+  const c = String(category || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  return PRODUCE_AISLE_RE.test(c) && !PROCESSED_AISLE_RE.test(c);
+}
 
 export function produceWeightLb(name) {
   const n = String(name || '').toLowerCase();

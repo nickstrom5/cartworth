@@ -6,7 +6,7 @@
 // function of the request. There is no scheduler either: a server timer would be refreshing
 // somebody's private list on a server that is not supposed to know it has one.
 import { searchStore, withHistory, sourceFor, searchAds } from './search.js';
-import { adBeatsBest, adTerms, bestPerStore, byWatchPrice, searchTextFor, suggestUnit } from '../shared/compare.js';
+import { adBeatsBest, adTerms, bestForWatch, byWatchPrice, searchTextFor, suggestUnit } from '../shared/compare.js';
 import { STORE_BY_ID } from '../shared/stores.js';
 import { cutText } from './context.js';
 
@@ -60,7 +60,7 @@ export async function checkWatch(spec, ctx, { fresh = false } = {}) {
     if (r.stale) savedAt[r.storeId] = r.savedAt ?? 0;
   }
 
-  const best = bestPerStore(query, byStore, { dim, include, exclude, prefs: ctx });
+  const best = bestForWatch(query, byStore, { dim, include, exclude, prefs: ctx });
   const now = Date.now();
   const storesOut = {};
   const points = [];
@@ -83,7 +83,9 @@ export async function checkWatch(spec, ctx, { fresh = false } = {}) {
   if (first) overall = { storeId: first[0], unitPerBase: first[1].unitPerBase };
 
   let suggestedUnit = null;
-  if (best.dim) {
+  // Not on a day a volume watch is answered by weight (bestForWatch): the unit is kept for good, and pounds would be wrong
+  // when its fluid ounces are back.
+  if (best.dim && best.dim === (dim || best.dim)) {
     const items = Object.values(byStore).flat();
     suggestedUnit = suggestUnit(best.dim, items.filter((p) => p.dim === best.dim), query);
   }

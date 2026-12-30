@@ -34,7 +34,7 @@ enum WidgetBridge {
             storeId: bestId, storeName: bestId.flatMap { RetailerCatalog.byId[$0]?.short ?? RetailerCatalog.byId[$0]?.name },
             qualifiers: qualifiers, onSale: best?.onSale ?? false,
             atTarget: status.atTarget, lowest: status.lowest,
-            target: status.atTarget ? nil : w.target.map { "target \(Money.full($0))" },
+            target: status.atTarget ? nil : status.target.map { WatchService.targetText(w, $0, status.du ?? .ct) },
             trend: trend.line, change: trend.change,
             checkedAt: w.lastChecked, error: best == nil ? w.lastError : nil,
             ad: adLine(w.result?.ad, du: status.du))

@@ -196,7 +196,7 @@ struct WatchCard: View {
         return last.timeIntervalSince(first) >= Self.minTrendSpan
     }
 
-    private var status: (best: Double?, du: DisplayUnit?, atTarget: Bool, lowest: Bool) { WatchService.status(watch, points: points) }
+    private var status: (best: Double?, du: DisplayUnit?, target: Double?, atTarget: Bool, lowest: Bool) { WatchService.status(watch, points: points) }
     private var stores: [(String, WatchResult.StoreBest)] {
         let all = watch.result?.stores ?? [:]
         return Compare.watchOrder(all.map { ($0.key, $0.value.unitPerBase, $0.value.priceBasis, $0.value.est) }).map { ($0, all[$0]!) }
@@ -236,7 +236,7 @@ struct WatchCard: View {
                 }
                 HStack(spacing: 6) {
                     if status.atTarget { Badge(text: "at your target", kind: .good, symbol: "checkmark") }
-                    else if let t = watch.target { Badge(text: "target \(Money.full(t))", kind: .neutral) }
+                    else if let t = status.target { Badge(text: WatchService.targetText(watch, t, du), kind: .neutral) }
                     if status.lowest { Badge(text: "lowest seen", kind: .good) }
                     // Where the headline number came from (the owner's rule): an Instacart or
                     // chain-wide listing is not the shelf price, and an estimate is not exact.
@@ -288,7 +288,7 @@ struct WatchCard: View {
                 let series = Dictionary(grouping: points, by: \.storeId).map { (id, pts) in
                     WatchTrendChart.Series(id: id, label: RetailerCatalog.byId[id]?.short ?? id, points: pts.sorted { $0.at < $1.at }.map { ($0.at, $0.unitPerBase * du.factor) })
                 }
-                WatchTrendChart(series: series, unit: du, target: watch.target)
+                WatchTrendChart(series: series, unit: du, target: status.target)
             } else if points.count > 3 {
                 // Say why there is no chart rather than drawing a flat one. See `minTrendSpan`.
                 Text("Prices so far are all from the same check. The trend appears once this has been re-checked on another day.")
@@ -309,11 +309,7 @@ struct WatchEditSheet: View {
     @State private var unit: DisplayUnit = .lb
     @State private var include = ""
     @State private var exclude = ""
-
-    private var unitChoices: [DisplayUnit] {
-        guard let d = watch.dim.flatMap(Dim.init(rawValue:)) else { return DisplayUnit.allCases }
-        return DisplayUnit.units(for: d)
-    }
+    @State private var opened: Compare.WatchForm?
 
     var body: some View {
         NavigationStack {
@@ -323,9 +319,7 @@ struct WatchEditSheet: View {
                     HStack {
                         TextField("e.g. 2.50", text: $target).keyboardType(.decimalPad)
                         Picker("per", selection: $unit) {
-                            // Only units of what the watch measures: butter "per gal" multiplied a per-ounce
-                            // price by 128 into the card, the chart and the target alert.
-                            ForEach(unitChoices) { u in Text("per \(u.label)").tag(u) }
+                            ForEach(opened?.choices ?? [unit]) { u in Text("per \(u.label)").tag(u) }
                         }
                         .labelsHidden()
                     }
@@ -346,9 +340,11 @@ struct WatchEditSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         watch.label = label.isEmpty ? watch.query : label
-                        // A decimal-comma region types "2,50"; Double("2,50") is nil and silently cleared the target.
-                        watch.target = Double(target.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
-                        watch.displayUnit = unit.rawValue
+                        if opened?.keepsSaved(unit: unit, target: target) != true {
+                            // A decimal-comma region types "2,50"; Double("2,50") is nil and silently cleared the target.
+                            watch.target = Double(target.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: "."))
+                            watch.displayUnit = unit.rawValue
+                        }
                         let newInclude = include.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                         let newExclude = exclude.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                         let changed = newInclude != watch.include || newExclude != watch.exclude
@@ -362,9 +358,11 @@ struct WatchEditSheet: View {
             }
             .onAppear {
                 label = watch.label
-                target = watch.target.map { String($0) } ?? ""
-                let saved = watch.displayUnit.flatMap(DisplayUnit.init(rawValue:))
-                unit = saved.flatMap { unitChoices.contains($0) ? $0 : nil } ?? [DisplayUnit.lb, .gal, .ct].first(where: unitChoices.contains) ?? .lb
+                let form = Compare.WatchForm(unit: watch.displayUnit, target: watch.target,
+                                             answered: (watch.result?.dim).flatMap(Dim.init(rawValue:)), measure: watch.dim.flatMap(Dim.init(rawValue:)))
+                opened = form
+                target = form.target
+                unit = form.unit
                 include = watch.include.joined(separator: ", ")
                 exclude = watch.exclude.joined(separator: ", ")
             }
