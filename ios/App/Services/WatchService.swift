@@ -24,7 +24,7 @@ enum WatchService {
                 if !r.items.isEmpty { _ = await HistoryStore.shared.statsThenRecord(r.items, record: r.stale == nil) }
             }
         }
-        let best = Compare.bestPerStore(query: w.query, results: byStore, dim: w.dim.flatMap(Dim.init(rawValue:)), include: w.include, exclude: w.exclude, prefs: app.prefs)
+        let best = Compare.bestForWatch(query: w.query, results: byStore, dim: w.dim.flatMap(Dim.init(rawValue:)), include: w.include, exclude: w.exclude, prefs: app.prefs)
         let now = Date()
         var stores: [String: WatchResult.StoreBest] = [:]
         var overall: (String, Double)?
@@ -42,7 +42,9 @@ enum WatchService {
             overall = (first, stores[first]!.unitPerBase)
         }
         if w.dim == nil { w.dim = best.dim?.rawValue }
-        if w.displayUnit == nil, let d = best.dim {
+        // Not on a day a volume watch is answered by weight (Compare.bestForWatch): the unit is kept for good, and pounds would be
+        // wrong when its fluid ounces are back.
+        if w.displayUnit == nil, let d = best.dim, w.dim == d.rawValue {
             w.displayUnit = Compare.suggestUnit(d, items: byStore.values.flatMap { $0 }.filter { $0.dim == d }, query: w.query).rawValue
         }
         let ads = await adsTask
@@ -55,16 +57,22 @@ enum WatchService {
         WidgetBridge.publish(context: context)
     }
 
-    /// Best unit price in display units, and whether it hits the target.
-    static func status(_ w: WatchItem, points: [WatchPoint]) -> (best: Double?, du: DisplayUnit?, atTarget: Bool, lowest: Bool) {
-        guard let r = w.result, let bestId = r.bestStoreId, let b = r.stores[bestId] else { return (nil, nil, false, false) }
-        let du = w.displayUnit.flatMap(DisplayUnit.init(rawValue:)) ?? DisplayUnit.units(for: r.dim.flatMap(Dim.init(rawValue:)) ?? .count).first!
+    /// Best unit price in display units, the target in the same unit, and whether it is hit.
+    static func status(_ w: WatchItem, points: [WatchPoint]) -> (best: Double?, du: DisplayUnit?, target: Double?, atTarget: Bool, lowest: Bool) {
+        guard let r = w.result, let bestId = r.bestStoreId, let b = r.stores[bestId] else { return (nil, nil, w.target, false, false) }
+        let shown = Compare.watchShown(unit: w.displayUnit, target: w.target, dim: r.dim.flatMap(Dim.init(rawValue:)))
+        let du = shown.unit ?? .ct
         let value = b.unitPerBase * du.factor
-        let atTarget = w.target.map { value <= $0 + 1e-9 } ?? false
+        let atTarget = shown.target.map { value <= $0 + 1e-9 } ?? false
         let low = points.map(\.unitPerBase).min()
         // A saved price (the store did not answer) is never "lowest seen": it is not a new reading.
         let lowest = b.savedAt == nil && points.count > 3 && low != nil && b.unitPerBase <= low! + 1e-9
-        return (value, du, atTarget, lowest)
+        return (value, du, shown.target, atTarget, lowest)
+    }
+
+    /// "target $2.50", or the converted figure on a day the watch is shown per ounce: "target 35.2¢".
+    static func targetText(_ w: WatchItem, _ target: Double, _ du: DisplayUnit) -> String {
+        "target \(target == w.target ? Money.full(target) : Money.unit(target / du.factor, du))"
     }
 }
 

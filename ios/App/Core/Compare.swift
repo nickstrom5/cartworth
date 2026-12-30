@@ -146,12 +146,40 @@ enum Compare {
     /// flagSizeOutliers in shared/compare.js.
     static let sizeOutlier = 4.0
     static let sizeOutlierCheap = 6.0
+    /// ...unless another store sells another product in as big a package at about the same price: one mistyped size does
+    /// not repeat in two stores' feeds (Kroger's 5 L Franzia at $13.99, Dallas's best wine price, and ALDI's at $11.98 in
+    /// Los Angeles beside El Super's 4 L Carlo Rossi). The same name or number at two stores is one catalogue entry.
+    /// Poured things only: by weight this also cleared a 1 kg bag of animal crackers for "crackers". A pack we counted
+    /// ourselves, of an ordinary can, is vouched for only by a stated price as low as its own, so that it never wins by
+    /// this (ALDI's twelve cans of Summit at $3.25 were marked in Atlanta). Port of bigElsewhere.
+    private static func bigElsewhere(_ p: Product, _ perBase: Double, _ items: [Product], _ sized: [(Int, Double)], dim: Dim, medSize: Double) -> Bool {
+        guard dim == .volume else { return false }
+        let stated = statedUnit(p), pack = packOfUsual(p, medSize)
+        guard stated || pack else { return false }
+        return sized.contains { oi, ob in
+            let o = items[oi]
+            guard o.storeId != p.storeId, o.implausible == nil, statedUnit(o), !sameEntry(o, p), let b = o.base,
+                  ob <= perBase * corroborates, perBase <= ob * corroborates else { return false }
+            return (stated && b >= sizeOutlier * medSize) || (pack && ob <= perBase)
+        }
+    }
+    private static let catalogueIdRx = Rx("/products/(\\d+)")
+    private static func catalogueId(_ p: Product) -> String? { (catalogueIdRx.match(p.url?.absoluteString ?? "")?[1]) ?? nil }
+    private static func sameEntry(_ a: Product, _ b: Product) -> Bool {
+        if plainName(a.name) == plainName(b.name) { return true }
+        guard let x = catalogueId(a), let y = catalogueId(b) else { return false }
+        return x == y
+    }
+    private static func packOfUsual(_ p: Product, _ medSize: Double) -> Bool {
+        guard let n = Int((packOfRx.match(p.size)?[1] ?? nil) ?? ""), n > 1, let b = p.base, b / Double(n) <= corroborates * medSize else { return false }
+        return Rx("(?<![\\d.])\(n)[\\s-]*(?:packs?|pk|cans|bottles)\\b").test(p.name)
+    }
     static func flagSizeOutliers(_ items: inout [Product], priced: [(Int, Double)], dim: Dim) {
         let sized = priced.filter { items[$0.0].dim == dim && (items[$0.0].base ?? 0) > 0 }
         guard sized.count >= 4, let medSize = medianOf(sized.map { items[$0.0].base! }), medSize > 0,
               let medPrice = medianOf(priced.map(\.1)), medPrice > 0 else { return }
         for (idx, perBase) in sized where items[idx].implausible == nil {
-            if items[idx].base! >= sizeOutlier * medSize && perBase * sizeOutlierCheap <= medPrice {
+            if items[idx].base! >= sizeOutlier * medSize && perBase * sizeOutlierCheap <= medPrice && !bigElsewhere(items[idx], perBase, items, sized, dim: dim, medSize: medSize) {
                 items[idx].implausible = ImplausiblePrice(ratio: (perBase / medPrice * 10).rounded() / 10, median: medPrice, direction: "low", sizeOutlier: true)
             }
         }
@@ -172,6 +200,63 @@ enum Compare {
         guard stated.count >= 3, let cheapest = stated.min(), let med = medianOf(stated) else { return }
         for (idx, perBase) in slugged where perBase * slugLow < cheapest {
             items[idx].implausible = ImplausiblePrice(ratio: (perBase / med * 10).rounded() / 10, median: med, direction: "low", unconfirmed: true)
+        }
+    }
+
+    /// A package price read as a price per pound: Key Food (Queens) lists "Urban Meadow Extra Sharp Cheddar
+    /// Cheese" twice, 8 oz at $1.99 and "per lb" at $1.99; the second is the package again, and it halved the
+    /// store's price per pound (the New Year's list, 29 Dec 2026). A row sold by the pound for which the store
+    /// gives no estimated weight is flagged when the same store lists the same name at the same price in a
+    /// package that states less than a pound. Port of flagPackagePerLb in shared/compare.js.
+    static let packageMaxOz = 15.0
+    static func flagPackagePerLb(_ items: inout [Product], dim: Dim, prefs: PricePrefs) {
+        guard dim == .weight else { return }
+        for i in items.indices {
+            let p = items[i]
+            if p.soldBy != .lb || p.implausible != nil || (p.estPkg ?? 0) > 0 || p.unitPrice(.count)?.est == true || placeholderPerLb(p, prefs) { continue }
+            let price = effectivePrice(p, prefs), own = plainName(p.name)
+            guard let pack = items.first(where: { o in
+                o.storeId == p.storeId && o.soldBy != .lb && o.sizeConflict == nil && o.dim == .weight && (o.base ?? 0) > 0 && (o.base ?? 0) < packageMaxOz
+                    && !placeholderPerLb(o, prefs) && abs(effectivePrice(o, prefs) - price) < 0.005 && plainName(o.name) == own
+            }), let u = unitFor(pack, dim: dim, prefs: prefs) else { continue }
+            items[i].implausible = ImplausiblePrice(ratio: (price / 16 / u.perBase * 10).rounded() / 10, median: u.perBase, direction: "low", packagePrice: true)
+        }
+    }
+
+    /// A pack counted twice: Sprouts' "Momofuku Sweet & Spicy Noodles 4 Pack" (14.11 oz, $11.49, with the line
+    /// "4 x 14.11 oz") was priced as 56 oz, and was its "noodles" in four metros at a quarter of its price (the
+    /// Lunar New Year run, 29 Dec 2026). The store sells the "Single Packet" too: when one of the pack weighs N
+    /// times a single of the same line at the same store, and the pack costs about what N of them do, the stated
+    /// size was already all N. Packs of three or more; flagged, not re-priced. Port of flagPackTotals in
+    /// shared/compare.js.
+    private static let nameRunRx = Rx("[a-z0-9'&]+", caseInsensitive: false)
+    private static let twoLettersRx = Rx("[a-z]{2}", caseInsensitive: false)
+    private static let packNoiseRx = Rx("^(?:packs?|packets?|single|count|ct|oz)$", caseInsensitive: false)
+    private static let packOfRx = Rx("^(\\d+) × ")
+    static func packNameWords(_ name: String) -> [String] {
+        var seen = Set<String>()
+        return nameRunRx.matches(name.lowercased()).compactMap { $0[0] }
+            .filter { twoLettersRx.test($0) && !packNoiseRx.test($0) }
+            .map { $0.hasSuffix("s") ? String($0.dropLast()) : $0 }
+            .filter { seen.insert($0).inserted }
+    }
+    static func samePackLine(_ a: String, _ b: String) -> Bool {
+        let x = packNameWords(a), y = packNameWords(b)
+        return !x.isEmpty && x.first == y.first && x.filter { y.contains($0) }.count >= 2
+    }
+    static func flagPackTotals(_ items: inout [Product], priced: [(Int, Double)], dim: Dim) {
+        for (idx, perBase) in priced {
+            let p = items[idx]
+            guard p.implausible == nil, p.sizeSource == "derived", p.dim == dim, let base = p.base, base > 0,
+                  let n = Int((packOfRx.match(p.size)?[1] ?? nil) ?? ""), n >= 3 else { continue }
+            let single = base / Double(n) / Double(n)
+            guard let twin = priced.first(where: { oi, _ in
+                let o = items[oi]
+                return oi != idx && o.storeId == p.storeId && !o.size.contains(" × ")
+                    && abs((o.base ?? 0) - single) <= 0.02 * single && samePackLine(o.name, p.name)
+                    && p.price >= 0.5 * Double(n) * o.price && p.price <= 1.1 * Double(n) * o.price
+            }) else { continue }
+            items[idx].implausible = ImplausiblePrice(ratio: (perBase / twin.1 * 10).rounded() / 10, median: twin.1, direction: "low", packTotal: true)
         }
     }
 
@@ -209,7 +294,9 @@ enum Compare {
                 items[idx].implausible = ImplausiblePrice(ratio: ratio, median: typical, direction: "low", placeholder: true)
             }
         }
+        flagPackagePerLb(&items, dim: dim, prefs: prefs)
         flagSlugFigures(&items, priced: priced, dim: dim)
+        flagPackTotals(&items, priced: priced, dim: dim)
         if dim == .count {
             flagSizeOutliers(&items, priced: priced, dim: dim)
             return items
@@ -355,6 +442,54 @@ enum Compare {
             if let best { out[storeId] = best }
         }
         return (d, out)
+    }
+
+    /// Best price per store for a saved watch, in the measure it was saved with. Salsa, sour cream and trays of shrimp with
+    /// their sauce were read as fluid ounces until 29 Dec 2026 and are ounces of weight now, so a watch saved before that would
+    /// find nothing: when a volume watch has no store left, its weight is tried. The figure per ounce is the same, and so its
+    /// trend and its target stay true. No other way round: trying every measure turned an "ice cream" watch into an ice cream
+    /// machine, by the piece, on a day when one store answered. Port of `bestForWatch` in shared/compare.js.
+    static func bestForWatch(query: String, results: [String: [Product]], dim: Dim?, include: [String] = [], exclude: [String] = [], prefs: PricePrefs = PricePrefs()) -> (dim: Dim?, stores: [String: Best]) {
+        let best = bestPerStore(query: query, results: results, dim: dim, include: include, exclude: exclude, prefs: prefs)
+        guard dim == .volume, best.stores.isEmpty else { return best }
+        let byWeight = bestPerStore(query: query, results: results, dim: .weight, include: include, exclude: exclude, prefs: prefs)
+        return byWeight.stores.isEmpty ? best : byWeight
+    }
+
+    /// The unit and target a watch is shown with. What the shopper saved is never changed: on a day the answer comes in the other
+    /// measure (bestForWatch) both are shown per ounce, because a target of $45 a gallon is 35 cents an ounce, not $45 a pound.
+    /// Port of shared/compare.js watchShown.
+    static func watchShown(unit saved: String?, target: Double?, dim: Dim?) -> (unit: DisplayUnit?, target: Double?) {
+        let own = saved.flatMap(DisplayUnit.init(rawValue:))
+        if let own, dim == nil || own.dim == dim { return (own, target) }
+        let unit = dim.flatMap { DisplayUnit.units(for: $0).first }
+        guard let own else { return (unit, target) }
+        return (unit, own.dim == .count || dim == .count ? nil : target.map { $0 / own.factor })
+    }
+
+    /// What the edit form of a watch opens with: the unit and target on its card, and the units to choose from. They are saved
+    /// only if the shopper changes them, for the card may show them converted (watchShown) or in a unit nobody chose yet: a quart
+    /// watch opened and saved on such a day became pounds with its target still $10, and said it had been hit.
+    struct WatchForm {
+        let unit: DisplayUnit
+        let target: String
+        /// Only units of what was measured: butter "per gal" multiplied a per-ounce price by 128 into the card and the alert. As they
+        /// were when the form opened, for a check can end in the other measure while it is open.
+        let choices: [DisplayUnit]
+
+        /// `answered`: what the last check measured; `measure`: the watch's own, before there is one.
+        init(unit saved: String?, target: Double?, answered: Dim?, measure: Dim?) {
+            let own = saved.flatMap(DisplayUnit.init(rawValue:)), dim = answered ?? measure
+            let shown = Compare.watchShown(unit: saved, target: target, dim: dim)
+            let converted = own != nil && shown.unit != own
+            let units = dim.map { DisplayUnit.units(for: $0) } ?? DisplayUnit.allCases
+            choices = units
+            self.target = shown.target.map { String(converted ? ($0 * 10000).rounded() / 10000 : $0) } ?? ""
+            unit = (own == nil && answered == nil ? nil : shown.unit) ?? [DisplayUnit.lb, .gal, .ct].first(where: units.contains) ?? .lb
+        }
+
+        /// Whether pressing Save leaves the watch's unit and target as they are.
+        func keepsSaved(unit: DisplayUnit, target: String) -> Bool { unit == self.unit && target == self.target }
     }
 
     /// Real matches sold by the pound that the headline's dimension cannot rank, one per store,

@@ -20,7 +20,9 @@ enum PriceSearch {
     // 15: per-lb slug over a fixed weight is a conflict; a canned aisle is not the fresh item.
     // 16: the state x holiday audit (case-size outliers, pepper jack/jalapeno weights, non-food aisles,
     // produce mixes, beef-only steak/brisket, bone-in token).
-    static let cacheVersion = 16
+    // 17: a pack line over a box that is stated whole is the box; salsa, sour cream and shrimp trays are weighed (a saved
+    // answer in fluid ounces would hide every other store from an older watch, Compare.bestForWatch).
+    static let cacheVersion = 17
 
     struct Payload: Codable {
         var items: [Product]

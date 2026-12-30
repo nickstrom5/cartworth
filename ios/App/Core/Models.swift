@@ -36,6 +36,12 @@ struct ImplausiblePrice: Codable, Hashable {
     /// for the search and under every other store's cheapest (see `Compare.flagLoneBargains`).
     /// `median` is then the store's own typical price. Optional as above.
     var lone: Bool? = nil
+    /// True when the store sells the same product at the same price in a package of less than a pound, so
+    /// this price per pound is the package's (see `Compare.flagPackagePerLb`). Optional as above.
+    var packagePrice: Bool? = nil
+    /// True when a pack's stated size is already the weight of the whole pack, which the app multiplied by
+    /// the pack (see `Compare.flagPackTotals`). Optional as above.
+    var packTotal: Bool? = nil
 }
 
 enum PriceBasis: String, Codable, Hashable {

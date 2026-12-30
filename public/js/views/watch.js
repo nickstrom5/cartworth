@@ -7,7 +7,7 @@ import { useStore, toast } from '../store.js';
 import { addWatch, refreshWatch, refreshAllWatches, updateWatch, removeWatch, runSearch, addToList } from '../actions.js';
 import { money2, unitPrice, unitPriceStep, unitLabel, ago, plural, savedNote, BASIS_LABEL, BASIS_BADGE, BASIS_TITLE, linkDestination, safeHref } from '../format.js';
 import { DISPLAY_UNITS, displayUnitsFor } from '/shared/units.js';
-import { byWatchPrice } from '/shared/compare.js';
+import { byWatchPrice, watchShown } from '/shared/compare.js';
 
 const SUGGESTED = ['milk 1 gal', 'eggs', 'bananas', 'chicken breast', 'ground beef', 'butter', 'coffee', 'bread'];
 
@@ -69,7 +69,7 @@ export function WatchView() {
     html`<div class="stack" style=${{ gap: 8, marginBottom: 16 }}>
       ${alerts.map(
         (w) => html`<${Notice} kind="good" icon="bolt" key=${w.id}>
-          <b>${w.label}:</b> ${w.alert.message} — ${unitPrice(w.result.best.unitPerBase, w.displayUnit)?.text}/${unitLabel(w.displayUnit)}
+          <b>${w.label}:</b> ${w.alert.message} — ${unitPrice(w.result.best.unitPerBase, watchShown(w).unit)?.text}/${unitLabel(watchShown(w).unit)}
         </${Notice}>`,
       )}
     </div>`}
@@ -92,7 +92,7 @@ function WatchCard({ w }) {
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const du = w.displayUnit || (w.result?.dim ? displayUnitsFor(w.result.dim)[0] : null);
+  const { unit: du, target } = watchShown(w);
   const stores = Object.entries(w.result?.stores || {}).sort(byWatchPrice);
   const best = stores[0];
   const factor = du ? DISPLAY_UNITS[du]?.factor : null;
@@ -123,7 +123,8 @@ function WatchCard({ w }) {
   };
 
   const bestShown = best && du ? unitPrice(best[1].unitPerBase, du) : null;
-  const vsTarget = w.target != null && bestShown ? bestShown.value - w.target : null;
+  const vsTarget = target != null && bestShown ? bestShown.value - target : null;
+  const targetText = target == null ? '' : target === w.target ? money2(target) : unitPrice(target / factor, du)?.text;
   const lowShown = w.lowUnit != null && factor ? unitPrice(w.lowUnit, du) : null;
 
   return html`<div class=${`card wcard${w.alert ? ' alert' : ''}`}>
@@ -142,7 +143,7 @@ function WatchCard({ w }) {
       <button class="btn btn-ghost btn-icon btn-sm btn-danger" title="Remove" aria-label="Remove" onClick=${remove}><${Icon} name="trash" size=${15} /></button>
     </div>
 
-    ${editing && html`<${WatchEditor} w=${w} du=${du} onDone=${() => setEditing(false)} />`}
+    ${editing && html`<${WatchEditor} w=${w} onDone=${() => setEditing(false)} />`}
 
     ${!w.result && !busy && !w.checking && html`<div class="muted small">${w.lastError || 'Not checked yet — press the refresh button.'}</div>`}
     ${!w.result && w.checking && html`<div class="row muted small"><${Spinner} size=${12} /> Checking prices…</div>`}
@@ -157,14 +158,14 @@ function WatchCard({ w }) {
         <div class="row wrap small" style=${{ gap: 6, marginTop: 3 }}>
           <${StoreTag} id=${best[0]} />
           ${best[1]?.priceBasis && html`<span class="badge badge-outline" title=${BASIS_TITLE[best[1].priceBasis]}>${BASIS_BADGE[best[1].priceBasis] || BASIS_BADGE.online}</span>`}
-          ${w.target != null &&
+          ${target != null &&
           (vsTarget <= 1e-9
-            ? html`<span class="badge badge-good"><${Icon} name="check" size=${11} stroke=${3} /> at/below target ${money2(w.target)}</span>`
-            : html`<span class="badge">target ${money2(w.target)} · ${unitPrice(vsTarget / factor, du).text} above</span>`)}
+            ? html`<span class="badge badge-good"><${Icon} name="check" size=${11} stroke=${3} /> at/below target ${targetText}</span>`
+            : html`<span class="badge">target ${targetText} · ${unitPrice(vsTarget / factor, du).text} above</span>`)}
           ${lowShown && trend.length > 1 && html`<span class="muted">low ${lowShown.text}</span>`}
         </div>
       </div>
-      ${trend.length > 1 && html`<div title="Best price over time"><${Sparkline} points=${trend} target=${w.target} label=${`Best price trend for ${w.label}`} /></div>`}
+      ${trend.length > 1 && html`<div title="Best price over time"><${Sparkline} points=${trend} target=${target} label=${`Best price trend for ${w.label}`} /></div>`}
     </div>`}
     ${w.result?.ad && du && (!w.result.ad.validTo || Date.parse(w.result.ad.validTo) > Date.now()) &&
     html`<div class="ad-beat small" data-testid="watch-ad">Lower in this week’s ad: ${w.result.ad.name}, ${unitPrice(w.result.ad.unitPerBase, du).text}/${unitPrice(w.result.ad.unitPerBase, du).unit} at ${w.result.ad.storeName}${w.result.ad.terms?.length ? ` (${w.result.ad.terms.join(', ')})` : ''}.</div>`}
@@ -211,26 +212,31 @@ function WatchHistory({ w, du }) {
   }, [w.points, du]);
   const fmt = (v) => unitPrice(v / factor, du).text;
   return html`<div class="stack" style=${{ gap: 8 }}>
-    <${LineChart} series=${series} height=${200} formatY=${fmt} minStep=${unitPriceStep} target=${w.target} yTitle=${`Unit price per ${unitLabel(du)} by store`} />
+    <${LineChart} series=${series} height=${200} formatY=${fmt} minStep=${unitPriceStep} target=${watchShown(w).target} yTitle=${`Unit price per ${unitLabel(du)} by store`} />
     <div class="muted small">Price per ${unitLabel(du)} of the cheapest matching product at each store, every time it was checked.</div>
     <${DataTable} series=${series} formatY=${fmt} />
   </div>`;
 }
 
-function WatchEditor({ w, du, onDone }) {
+function WatchEditor({ w, onDone }) {
+  // Opens with the unit and target on the card, and keeps the units it offers if a check ends while it is open. They are saved
+  // only when the shopper changes them here: the card may show them per ounce today (watchShown), or a unit nobody chose yet.
+  const [opened] = useState(() => {
+    const { unit, target } = watchShown(w);
+    const converted = !!w.displayUnit && unit !== w.displayUnit;
+    return { unit: unit || '', target: target == null ? '' : converted ? String(+(+target).toFixed(4)) : target, dims: w.result?.dim ? [w.result.dim] : ['volume', 'weight', 'count'] };
+  });
   const [label, setLabel] = useState(w.label || '');
-  const [target, setTarget] = useState(w.target ?? '');
-  const [unit, setUnit] = useState(du || '');
+  const [target, setTarget] = useState(opened.target);
+  const [unit, setUnit] = useState(opened.unit);
   const [include, setInclude] = useState((w.include || []).join(', '));
   const [exclude, setExclude] = useState((w.exclude || []).join(', '));
-  const dims = w.result?.dim ? [w.result.dim] : ['volume', 'weight', 'count'];
   const save = async (e) => {
     e.preventDefault();
     const changedMatch = include !== (w.include || []).join(', ') || exclude !== (w.exclude || []).join(', ');
     updateWatch(w.id, {
       label: label.trim() || w.query,
-      target: target === '' ? null : +target,
-      displayUnit: unit || null,
+      ...(unit === opened.unit && target === opened.target ? {} : { target: target === '' ? null : +target, displayUnit: unit || w.displayUnit || null }),
       include: include.split(',').map((x) => x.trim()).filter(Boolean),
       exclude: exclude.split(',').map((x) => x.trim()).filter(Boolean),
     });
@@ -244,7 +250,7 @@ function WatchEditor({ w, du, onDone }) {
       <label class="field grow">Target price<input class="input input-sm" inputmode="decimal" value=${target} placeholder="e.g. 2.50" onInput=${(e) => setTarget(e.currentTarget.value.replace(/[^\d.]/g, ''))} /></label>
       <label class="field">per
         <select class="select select-sm" value=${unit} onChange=${(e) => setUnit(e.currentTarget.value)}>
-          ${dims.flatMap((d) => displayUnitsFor(d)).map((u) => html`<option value=${u}>${unitLabel(u)}</option>`)}
+          ${opened.dims.flatMap((d) => displayUnitsFor(d)).map((u) => html`<option value=${u}>${unitLabel(u)}</option>`)}
         </select>
       </label>
     </div>

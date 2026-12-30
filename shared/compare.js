@@ -1,6 +1,6 @@
 // Comparison helpers shared by the browser (Compare view) and server (watchlist, list optimizer).
 import { relevance, RELEVANT } from './match.js';
-import { defaultDisplayUnit, parseSize, formatSize } from './units.js';
+import { DISPLAY_UNITS, defaultDisplayUnit, displayUnitsFor, parseSize, formatSize } from './units.js';
 
 /** Score every item against the query (adds .score). */
 export function scoreItems(query, items, { include = [], exclude = [] } = {}) {
@@ -176,6 +176,23 @@ const sameName = (a, b) => String(a.name || '').toLowerCase().replace(/[^a-z0-9]
 // per unit is a case price divided by the case, or a size typed wrong: flagged, in every dimension.
 const SIZE_OUTLIER = 4;
 const SIZE_OUTLIER_CHEAP = 6;
+// ...unless another store sells another product in as big a package at about the same price: one mistyped size does
+// not repeat in two stores' feeds. Kroger's 5 L box of Franzia at $13.99 was flagged in Dallas, where most wines found
+// are 750 ml bottles, and it was the city's best wine price; so is ALDI's at $11.98 in Los Angeles, beside El Super's 4 L
+// Carlo Rossi (the Valentine's Day list, 29 Dec 2026). The same name or number at two stores is the same catalogue entry,
+// and proves nothing. Poured things only: by weight this also cleared a 1 kg bag of animal crackers for "crackers".
+// A pack we counted ourselves, of an ordinary can, is vouched for only by a stated price as low as its own, so that it
+// never wins by this: ALDI's twelve cans of Summit at $3.25 were marked in Atlanta, where most sodas found are single
+// cans at $2 and more, while a 12-pack listed at the price of one can still is.
+const catalogueId = (p) => (/\/products\/(\d+)/.exec(p.url || '') || [])[1];
+const sameEntry = (a, b) => sameName(a, b) || (!!catalogueId(a) && catalogueId(a) === catalogueId(b));
+const packOfUsual = (p, medSize) => {
+  const n = +(/^(\d+) × /.exec(p.size || '') || [])[1];
+  return n > 1 && p.base / n <= CORROBORATES * medSize && new RegExp(`(?<![\\d.])${n}[\\s-]*(?:packs?|pk|cans|bottles)\\b`, 'i').test(p.name || '');
+};
+const bigElsewhere = (p, u, sized, dim, medSize) => dim === 'volume' && sized.some((o) => o.p.storeId !== p.storeId && !o.p.implausible && statedUnit(o.p) && !sameEntry(o.p, p)
+  && o.u.perBase <= u.perBase * CORROBORATES && u.perBase <= o.u.perBase * CORROBORATES
+  && ((statedUnit(p) && o.p.base >= SIZE_OUTLIER * medSize) || (o.u.perBase <= u.perBase && packOfUsual(p, medSize))));
 function flagSizeOutliers(priced, dim) {
   const sized = priced.filter((x) => x.p.dim === dim && x.p.base > 0);
   if (sized.length < 4) return;
@@ -184,7 +201,7 @@ function flagSizeOutliers(priced, dim) {
   if (!medSize || !medPrice) return;
   for (const { p, u } of sized) {
     if (p.implausible) continue;
-    if (p.base >= SIZE_OUTLIER * medSize && u.perBase * SIZE_OUTLIER_CHEAP <= medPrice) {
+    if (p.base >= SIZE_OUTLIER * medSize && u.perBase * SIZE_OUTLIER_CHEAP <= medPrice && !bigElsewhere(p, u, sized, dim, medSize)) {
       p.implausible = { ratio: Math.round((u.perBase / medPrice) * 10) / 10, median: medPrice, direction: 'low', sizeOutlier: true };
     }
   }
@@ -234,6 +251,58 @@ function flagSlugFigures(priced, dim) {
   }
 }
 
+/**
+ * A package price read as a price per pound.
+ *
+ * Key Food (Queens) lists "Urban Meadow Extra Sharp Cheddar Cheese" twice: 8 oz at $1.99, and "per lb" at $1.99.
+ * The second is the package again, on a catalogue entry sold by the pound, and it halved the store's price per
+ * pound (the New Year's list, 29 Dec 2026). A row sold by the pound for which the store gives no estimated weight
+ * is flagged when the same store lists the same name at the same price in a package that states less than a
+ * pound. Over the Thanksgiving cache this names six more rows (piloncillo 8 oz, oyster mushrooms 4 oz, turkey ham
+ * 12 oz, spring rolls 50 g, celery sticks 14 oz), all packages.
+ */
+const PACKAGE_MAX_OZ = 15;
+function flagPackagePerLb(items, dim, prefs = {}) {
+  if (dim !== 'weight') return;
+  for (const p of items) {
+    if (p.soldBy !== 'lb' || p.implausible || p.estPkg || p.unit?.count?.est) continue;
+    const price = priceFor(p, prefs);
+    const pack = items.find((o) => o.storeId === p.storeId && o.soldBy !== 'lb' && !o.sizeConflict && o.dim === 'weight' && o.base > 0 && o.base < PACKAGE_MAX_OZ
+      && Math.abs(priceFor(o, prefs) - price) < 0.005 && sameName(o, p));
+    const u = pack && unitFor(pack, dim, prefs);
+    if (u) p.implausible = { ratio: Math.round((price / 16 / u.perBase) * 10) / 10, median: u.perBase, direction: 'low', packagePrice: true };
+  }
+}
+
+/**
+ * A pack counted twice: the listing's line says "4 x 14.11 oz" where 14.11 oz is all four packets.
+ *
+ * Sprouts' "Momofuku Sweet & Spicy Noodles 4 Pack" (14.11 oz, $11.49) was priced as 56 oz, $3.26/lb, and was its
+ * "noodles" in four metros; it is $13.03/lb (the Lunar New Year run, 29 Dec 2026). The store sells the "Single
+ * Packet" too, at 3.53 oz: when one of the pack weighs N times a single of the same line (the same first word and one
+ * more in common) at the same store, and the pack costs about what N of them do, the stated size was already all N.
+ * (Without the price, Sam's 4 x 1 lb of butter was refused beside its own mis-stated "4 oz" at the same $11.88.)
+ * Packs of three or more: two pounds at the price of two half pounds is an ordinary saving. The pack is flagged,
+ * not re-priced. Over the Thanksgiving cache it names one more row, rightly: Horizon chocolate milk, 6 x 48 fl oz.
+ */
+const packNameWords = (p) => [...new Set(String(p.name || '').toLowerCase().split(/[^a-z0-9'&]+/)
+  .filter((w) => /[a-z]{2}/.test(w) && !/^(?:packs?|packets?|single|count|ct|oz)$/.test(w)).map((w) => w.replace(/s$/, '')))];
+const samePackLine = (a, b) => {
+  const x = packNameWords(a), y = packNameWords(b);
+  return x.length > 0 && x[0] === y[0] && x.filter((w) => y.includes(w)).length >= 2;
+};
+function flagPackTotals(priced, dim) {
+  for (const { p, u } of priced) {
+    const n = p.sizeSource === 'derived' && +(/^(\d+) × /.exec(p.size || '') || [])[1];
+    if (p.implausible || !(n >= 3) || p.dim !== dim || !(p.base > 0)) continue;
+    const single = p.base / n / n;
+    const twin = priced.find((o) => o.p !== p && o.p.storeId === p.storeId && !/ × /.test(o.p.size || '')
+      && Math.abs(o.p.base - single) <= 0.02 * single && samePackLine(o.p, p)
+      && p.price >= 0.5 * n * o.p.price && p.price <= 1.1 * n * o.p.price);
+    if (twin) p.implausible = { ratio: Math.round((u.perBase / twin.u.perBase) * 10) / 10, median: twin.u.perBase, direction: 'low', packTotal: true };
+  }
+}
+
 export const PER_LB_PLACEHOLDER = 0.1;
 const placeholderPerLb = (p, prefs = {}) => {
   const price = priceFor(p, prefs);
@@ -257,7 +326,9 @@ export function flagImplausible(items, dim, prefs = {}) {
       p.implausible = { ratio: typical && u ? Math.round((u.perBase / typical) * 10) / 10 : 0, median: typical || 0, direction: 'low', placeholder: true };
     }
   }
+  flagPackagePerLb(real, dim, prefs);
   flagSlugFigures(priced, dim);
+  flagPackTotals(priced, dim);
   if (dim === 'count') {
     flagSizeOutliers(priced, dim);
     return items;
@@ -411,6 +482,33 @@ export function bestPerStore(query, resultsByStore, { dim, include = [], exclude
     if (best) out[storeId] = best;
   }
   return { dim: d, stores: out };
+}
+
+/**
+ * Best price per store for a saved watch, in the measure it was saved with. Salsa, sour cream and trays of shrimp with their
+ * sauce were read as fluid ounces until 29 Dec 2026 and are ounces of weight now, so a watch saved before that would find
+ * nothing: when a volume watch has no store left, its weight is tried. The figure per ounce is the same, and so its history and
+ * its target stay true. No other way round, and never while a store answers: trying every measure turned an "ice cream" watch
+ * into an ice cream machine, by the piece, on a day when one store answered.
+ */
+export function bestForWatch(query, resultsByStore, opts = {}) {
+  const best = bestPerStore(query, resultsByStore, opts);
+  if (opts.dim !== 'volume' || Object.keys(best.stores).length) return best;
+  const byWeight = bestPerStore(query, resultsByStore, { ...opts, dim: 'weight' });
+  return Object.keys(byWeight.stores).length ? byWeight : best;
+}
+
+/**
+ * The unit and target a watch is shown with. What the shopper saved is never changed: on a day the answer comes in the other
+ * measure (bestForWatch) both are shown per ounce, because a target of $45 a gallon is 35 cents an ounce, not $45 a pound.
+ */
+export function watchShown(w) {
+  const dim = w.result?.dim;
+  const own = DISPLAY_UNITS[w.displayUnit]?.factor ? DISPLAY_UNITS[w.displayUnit] : null;
+  if (own && (!dim || own.dim === dim)) return { unit: w.displayUnit, target: w.target ?? null };
+  const unit = dim ? displayUnitsFor(dim)[0] ?? null : null;
+  if (!own) return { unit, target: w.target ?? null };
+  return { unit, target: w.target == null || own.dim === 'count' || dim === 'count' ? null : w.target / own.factor };
 }
 
 /**
@@ -637,6 +735,13 @@ export function tieBreak(a, b) {
   return (BASIS_RANK[a.basis ?? a.priceBasis] ?? 1) - (BASIS_RANK[b.basis ?? b.priceBasis] ?? 1)
     || (a.est || a.cmpEst ? 1 : 0) - (b.est || b.cmpEst ? 1 : 0);
 }
+/**
+ * The order of the stores' best rows: cheaper first, then tieBreak, then the store id. The web page and standings() both
+ * use it, so in a tie the store called "Best" is the one the others are measured against. The page used to keep the order
+ * the stores answered in: in Atlanta, Sprouts' $3.99 strawberries were "Best" and "≈ same" at once, beside ALDI's $3.99
+ * with no label (29 Dec 2026).
+ */
+export const byBestPrice = (a, b) => (a.perBase ?? a.cmp) - (b.perBase ?? b.cmp) || tieBreak(a, b) || (a.storeId < b.storeId ? -1 : a.storeId > b.storeId ? 1 : 0);
 
 /**
  * Order two stores' best prices for a watch: cheaper unit price first; at the same price the shelf
@@ -705,7 +810,7 @@ export function standings(stores) {
     const sp = spreadOf(s);
     rows.push({ storeId, perBase: s.perBase, basis: s.basis, est: s.est, low: s.perBase * (1 - sp.below), high: s.perBase * (1 + sp.above), verdict: 'dearer' });
   }
-  rows.sort((a, b) => a.perBase - b.perBase || tieBreak(a, b) || (a.storeId < b.storeId ? -1 : a.storeId > b.storeId ? 1 : 0));
+  rows.sort(byBestPrice);
   if (!rows.length) return rows;
   rows[0].verdict = 'best';
   // Exactly the savings line's rule (relation): a store is 'dearer' only when the line under the

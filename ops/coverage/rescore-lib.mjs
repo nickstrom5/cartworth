@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import readline from 'node:readline';
 import { makeProduct } from '../../src/normalize.js';
 import { bestPerStore, savingsClaim, standings, excludedCheaper } from '../../shared/compare.js';
-import { DISPLAY_UNITS, sizeFromName, parseSize } from '../../shared/units.js';
+import { DISPLAY_UNITS, sizeFromName, parseSize, produceWeightLb } from '../../shared/units.js';
 
 const SHOW = { weight: 'lb', volume: 'gal', count: 'ct' };
 export const money = (n) => (n == null ? '-' : `$${n.toFixed(2)}`);
@@ -19,36 +19,49 @@ export const perShow = (perBase, dim, q) => {
 };
 
 // Instacart's pack line ("4 x 16 oz") is not cached, but a row it put in conflict keeps what it said
-// ("4 × 16 oz" as the conflict's name), so the line is handed back to makeProduct as the app would.
-const packLineOf = (c) => { const m = /^(\d+) × (.+)$/.exec(c?.name || ''); return m ? `${m[1]} x ${m[2]}` : null; };
+// ("4 × 16 oz" as the conflict's name), so the line is handed back to makeProduct as the app would. In
+// ounces, which makeProduct reads in such a line whatever unit the conflict was printed in ("6 × 1 gal").
+const packLineOf = (c) => {
+  const m = /^(\d+) × (.+)$/.exec(c?.name || '');
+  const one = m && parseSize(m[2]);
+  return one && one.base > 0 ? `${m[1]} x ${+one.base.toFixed(4)} ${one.dim === 'volume' ? 'fl oz' : 'oz'}` : null;
+};
+// The price of one that we worked out ourselves, from a typical weight (0.5 lb for scallions until 29 Dec 2026), is not the
+// store's own estimate: makeProduct works it out again.
+const ourPieceWeight = (p) => { const lb = p.unit.count.perBase / p.price; return Math.abs(lb - (produceWeightLb(p.name) || 0)) < 0.006 || (/\b(?:scallions?|green onions?)\b/i.test(p.name) && Math.abs(lb - 0.5) < 0.006); };
 /** The adapter's input to makeProduct, rebuilt from its output. */
 export const feedOf = (p) => ({
   locationId: p.locationId, storeId: p.storeId, id: p.id, name: p.name, brand: p.brand, sizeText: p.sizeText,
   packText: packLineOf(p.sizeConflict), listedUnit: null, price: p.price, regularPrice: p.regularPrice, memberPrice: p.memberPrice,
   memberLabel: p.memberLabel, soldBy: p.soldBy,
-  estEach: p.soldBy === 'lb' && p.unit?.count?.est ? p.unit.count.perBase : undefined,
+  estEach: p.soldBy === 'lb' && p.unit?.count?.est && !ourPieceWeight(p) ? p.unit.count.perBase : undefined,
   estPkg: p.estPkg, onSale: p.onSale, promo: p.promo, saleEnds: p.saleEnds, image: null, url: p.url, stock: p.stock,
   available: p.available, category: p.category, tags: p.tags, sponsored: p.sponsored, rank: p.rank, total: p.total,
   priceBasis: p.priceBasis,
 });
 
-// What only Instacart's unit line and pack line can say is not in the cache, so a row keeps what
-// they decided when it was fetched: a "$0.91/oz" line that made an 8.5 lb deli turkey a price per
-// pound (unitLineConflict), a "6 x 14.5 oz" line that made the price buy six (listingPack).
-const fromListingLines = (c) => !!c && (/listing's own/.test(c.name) || /^\d+ × /.test(c.name));
-// ...unless today's size already IS the pack the line describes: BJ's Kerrygold, stated "4 oz" with a
-// "6 × 4 oz" line, is six sticks by its slug today (clubButterPack), and the line then agrees with it,
-// as listingPack would find in the app.
-const packLineAgrees = (c, t) => {
-  const m = /^(\d+) × (.+)$/.exec(c.name || '');
-  const unit = m && parseSize(m[2]);
-  return !!unit && t.dim === unit.dim && t.base > 0 && Math.abs(t.base - +m[1] * unit.base) <= 0.02 * t.base;
-};
+// What only Instacart's unit line can say is not in the cache, so a row keeps what it decided when it was
+// fetched: a "$0.91/oz" line that made an 8.5 lb deli turkey a price per pound (unitLineConflict). The pack
+// line is handed back above, and today's reading of it stands. (Its conflicts were kept as well until 29 Dec
+// 2026: no replay showed what became of a row whose "6 x 7.4 oz" today's code reads as one box of six bars.)
+const fromUnitLine = (c) => !!c && /listing's own/.test(c.name);
 // A row in conflict gets no slug figure in the app (otherDimFromSlug), so none in its size either.
 const withoutSlugFigure = (t) => (Object.values(t.unit || {}).some((u) => u.slug) ? t.size.replace(/ · [^·]+$/, '') : t.size);
+// A row the pack line made a pack of N ("12 oz" with "12 x 12 oz") is refused without it: "Sprite Lemon
+// Lime Soda, 12 Pack" then says one can and twelve. The line only ever repeats the stated size, so it is
+// handed back as the app would see it, and today's reading of it stands, a pack or not. (29 Dec 2026:
+// without this a replay of "soda" lost the cans at ALDI, Sam's and Kroger, and then took the 2-litre
+// bottles that led the live answer for outliers; and it kept yesterday's "4 x 12.69 oz" on applesauce
+// pouches that today's code reads as one 12.69 oz box.)
+const withPackLine = (p) => {
+  const m = p.sizeSource === 'derived' && !p.sizeConflict && p.sizeText ? /^(\d+) × /.exec(p.size || '') : null;
+  const t = m && makeProduct({ ...feedOf(p), packText: `${m[1]} x ${p.sizeText}` });
+  return t && (t.sizeSource === 'derived' && !t.sizeConflict ? { ...t, carried: 'listing-line pack' } : t);
+};
 export function renormalize(p) {
   const t = makeProduct(feedOf(p));
-  if (!t.sizeConflict && fromListingLines(p.sizeConflict) && !packLineAgrees(p.sizeConflict, t)) return { ...t, size: withoutSlugFigure(t), sizeConflict: p.sizeConflict, unit: p.unit, memberUnit: p.memberUnit, carried: 'listing-line conflict' };
+  if (t.sizeSource !== 'derived') { const pack = withPackLine(p); if (pack) return pack; }
+  if (!t.sizeConflict && fromUnitLine(p.sizeConflict)) return { ...t, size: withoutSlugFigure(t), sizeConflict: p.sizeConflict, unit: p.unit, memberUnit: p.memberUnit, carried: 'listing-line conflict' };
   // A pack the name itself counts ("2 Count 15 oz") was worked out from the name, by the code of the
   // day; today's reading of it stands. Only a pack the name cannot explain came from the pack line.
   const ns = sizeFromName(p.name);

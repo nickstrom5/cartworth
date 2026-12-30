@@ -241,7 +241,7 @@ enum ProductFactory {
         let rest = lower.replacingOccurrences(of: slugHouseBrand, with: "", options: .regularExpression)
         return rest != lower && slugWords(rest).allSatisfy { slugLabelWords.contains($0) }
     }
-    private static let slugSameThing: [(Rx, Rx)] = [(Rx("\\bsweet potato(?:es)?\\b"), Rx("\\byams?\\b")), (Rx("\\bcrusts?\\b"), Rx("\\bshells?\\b"))]
+    private static let slugSameThing: [(Rx, Rx)] = [(Rx("\\bsweet potato(?:es)?\\b"), Rx("\\byams?\\b")), (Rx("\\bcrusts?\\b"), Rx("\\bshells?\\b")), (Rx("\\bshrimps?\\b"), Rx("\\bcamaron(?:es)?\\b"))]
     static func slugProductConflict(name: String, url: URL?) -> SizeConflict? {
         guard let u = url?.absoluteString, let r = u.range(of: "/products/[0-9]+-[^?#/]+", options: .regularExpression) else { return nil }
         let tail = String(u[r]).replacingOccurrences(of: "^/products/[0-9]+-", with: "", options: .regularExpression)
@@ -390,9 +390,19 @@ enum ProductFactory {
         if celeryHeartsRx.test(name) { return nil }
         guard let n = slugPieces(url), n != size.count else { return nil }
         if [countOf(textSize), countOf(nameSize)].contains(where: { c in (c ?? 0) > 1 && c != Double(n) }) { return nil }
+        // Chips have no count: Calidad's "24 Ounce Bag" under "...-tortilla-chips-24-ct" is 24 ounces, not 24 chips.
+        if chipBagRx.test(name), !bagsOfChipsRx.test(name), [textSize, nameSize].allSatisfy({ $0?.dim == .weight && $0?.count == 1 && $0?.amount == Double(n) }) { return nil }
         if Rx("-\(n)-(?:ea|each)(?=$|[-/])").test(path) && (abs(Double(n) - b) < 0.01 || abs(Double(n) - (size.amount ?? -1)) < 0.01) { return nil }
         return SlugDim(dim: .count, base: Double(n), size: ParsedSize(dim: .count, base: Double(n), amount: Double(n), unit: "ct", count: 1, perWeight: false, range: false, text: "\(n) ct"))
     }
+    /// One bag of chips, not a box of small ones, whose count is real. Ports of CHIP_BAG_RE and BAGS_OF_CHIPS_RE.
+    private static let chipBagRx = Rx("\\bchips\\b")
+    private static let bagsOfChipsRx = Rx("\\b(?:variety|multi-?packs?|packs?|bags|singles|assort(?:ed|ment))\\b")
+    /// Whole Foods gives a loose avocado no size at all ("Medium Hass Avocado", $0.69), and BJ's calls a bag of
+    /// them "each" ("Hass Avocados", $8.89). Ports of LOOSE_AVOCADO_RE and AVOCADO_BAG_RE (29 Dec 2026).
+    private static let looseAvocadoRx = Rx("^(?:organic )?(?:small|medium|large|extra large) (?:organic )?(?:hass )?avocados?$")
+    private static let avocadoBagRx = Rx("\\bavocados\\b|\\bavocado bag\\b")
+    private static let hassAisleRx = Rx("\\bhass avocado")
     /// A bag of celery hearts is one package, however many hearts its listing counts: BJ's "Foxy Organic
     /// Celery Hearts", "4 each" at $2.59, was priced at $0.65 a heart and won celery in four ZIPs
     /// (20 Nov 2026). Port of CELERY_HEARTS_RE in src/normalize.js.
@@ -513,9 +523,36 @@ enum ProductFactory {
         return b >= 15.5 && b <= 16.5 && n <= clubButterBoxesMax
     }
 
+    /// The slug weighs one of the N packages and they add up to the stated size, which is then the whole box:
+    /// Natural Grocers' Schar Table Crackers, "7.4 oz" with "6 x 7.4 oz" and the slug "...-6-pack-1-2-oz", was
+    /// $2.45/lb where the box is $14.68/lb (the New Year's run, 29 Dec 2026). Port of slugPackAddsUp in
+    /// src/normalize.js.
+    private static let slugPackOfRx = Rx("(?:^|-)(\\d{1,3})-(?:pk|packs?|pouch(?:es)?|cans?|bottles?)-(\\d{1,2}(?:-\\d{1,2})?)-(oz|fl-oz|g|ml)(?=-|$)")
+    private static func slugPackAddsUp(_ url: URL?, _ n: Int, _ base: Double) -> Bool {
+        let link = (url?.absoluteString ?? "").replacingOccurrences(of: "[?#].*$", with: "", options: .regularExpression)
+        return slugPackOfRx.matches(link).contains { m in
+            guard Int(m[1] ?? "") == n, let one = Units.parseSize("\((m[2] ?? "").replacingOccurrences(of: "-", with: ".")) \((m[3] ?? "").replacingOccurrences(of: "-", with: " "))"), let each = one.base else { return false }
+            return each > 0 && each < base && abs(Double(n) * each - base) <= 0.05 * base
+        }
+    }
+
+    /// The name can say the same: "Fever-Tree Pineapple Ginger Beer Soda, 4-pack, 6.76oz Bottle", stated "27.2 fl oz"
+    /// with "4 x 27.2 fl oz", is four bottles of 6.76, and read as four of 27.2 it cost a quarter of its price per
+    /// gallon (the Big Game run, 29 Dec 2026). Port of namePackAddsUp in src/normalize.js.
+    private static let oneOfThemRx = Rx("(?<![\\d.])(?!(?:[0-2]?\\d|3[0-5])(?:\\.\\d+)?\\s*-?\\s*g\\s+(?:of\\s+)?(?:[a-z][\\w-]*\\s+){0,2}?(?:protein|fib(?:er|re)|sugars?|carbs?|fat|whole\\s+grains?)\\b)(\\d*\\.?\\d+)\\s*-?\\s*(fl\\.?\\s*oz|oz|lbs?|g|ml|l)\\b")
+    private static func namePackAddsUp(_ name: String, _ n: Int, _ size: ParsedSize, _ base: Double) -> Bool {
+        oneOfThemRx.matches(name).contains { m in
+            let unit = m[2] ?? ""
+            guard let one = Units.parseSize("\(m[1] ?? "") \(unit)"), let each = one.base, each > 0, each < base,
+                  one.dim == size.dim || unit.lowercased() == "oz" else { return false }
+            return abs(Double(n) * each - base) <= 0.03 * base
+        }
+    }
+
     static func listingPack(_ size: ParsedSize?, packText: String?, name: String, url: URL?, club: Bool = false, category: String? = nil) -> (size: ParsedSize?, conflict: SizeConflict?)? {
         guard let t = packText, let m = packTextRx.match(t), let size, !size.perWeight, size.count <= 1, size.dim == .weight || size.dim == .volume, let b = size.base, b > 0 else { return nil }
         guard let n = Int(m[1] ?? ""), n >= 2, let unit = Units.parseSize("\(m[2] ?? "") \(m[3] ?? "")"), unit.dim == size.dim, let ub = unit.base, abs(ub - b) <= 0.02 * b else { return nil }
+        if slugPackAddsUp(url, n, b) || namePackAddsUp(name, n, size, b) { return nil }
         if statedPackages(name: name, url: url).contains(n) || (club && clubButterLine(size, n, category: category)) {
             var pack = size
             pack.base = (Double(n) * b * 10000).rounded() / 10000
@@ -563,6 +600,11 @@ enum ProductFactory {
         let packedFromUrl = (size?.count ?? 1) > (chosen?.count ?? 1)
         // Four sticks of butter are a pound only when the retailer's slug says so too.
         let club = warehouseClubs.contains(f.storeId)
+        // A loose avocado with no size is one piece, worked out from its name and price, not stated by the store.
+        if size == nil, f.storeId == "wholefoods", f.soldBy != .lb, (f.sizeText ?? "").isEmpty, rawPrice <= Units.producePieceMax, looseAvocadoRx.test(name) {
+            size = Units.parseSize("1 each")
+            size?.loosePiece = true
+        }
         if let sticks = butterSticks(size, name: name, category: f.category, url: f.url, club: club) { size = sticks }
         // A club's butter stated as one pack under a slug that weighs several (clubButterPack).
         if club, let pack = clubButterPack(size, category: f.category, url: f.url) { size = pack }
@@ -617,7 +659,7 @@ enum ProductFactory {
         let sizeSource: String? = {
             if soldByLb { return "perLb" }
             guard size != nil else { return nil }
-            if packedFromUrl || size?.packFromListing == true || size?.sticks != nil || size?.heartsPack != nil || size?.clubBoxes != nil || size?.clubSlugPack == true || (chosen != textSize && chosen != nameSize) { return "derived" }
+            if packedFromUrl || size?.packFromListing == true || size?.sticks != nil || size?.heartsPack != nil || size?.loosePiece == true || size?.clubBoxes != nil || size?.clubSlugPack == true || (chosen != textSize && chosen != nameSize) { return "derived" }
             return chosen == textSize ? "stated" : "name"
         }()
         let price = round2(rawPrice)!
@@ -678,6 +720,11 @@ enum ProductFactory {
         // A bag of rolls stated "1 each" has no price per roll. Mirrors src/normalize.js.
         if !soldByLb, unit[Dim.count.rawValue] != nil, size == nil || (size?.dim == .count && size?.base == 1), price >= rollBagMinPrice, breadPiecesRx.test(name), nameSize == nil, !notBreadPiecesRx.test(name) {
             unit[Dim.count.rawValue] = nil
+        }
+        // Nor is a bag of avocados one avocado: BJ's "Hass Avocados", "each" at $8.89. Mirrors src/normalize.js.
+        if !soldByLb, unit[Dim.count.rawValue] != nil, size?.dim == .count, size?.base == 1, price > Units.producePieceMax, avocadoBagRx.test(name), hassAisleRx.test(f.category ?? "") {
+            unit[Dim.count.rawValue] = nil
+            unit[Dim.weight.rawValue] = nil
         }
         // A row stated in one dimension whose slug states the other is priced in that one too, as an
         // estimate that never votes for the dimension. Mirrors src/normalize.js.

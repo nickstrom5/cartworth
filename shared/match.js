@@ -4,12 +4,17 @@
 // We score every product so that summaries ("cheapest milk per gallon") only use true matches,
 // while still letting the user see everything.
 
+import { freshProduceAisle } from './units.js';
+
 const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'or', 'for', 'with', 'in', 'to', 'by', 'fresh', 'brand', 'ct', 'oz', 'lb', 'pack', 'pk']);
 
 const SYNONYMS = {
+  __proto__: null, // here and below: without it the word "constructor" finds the object's own and stops the comparison
   oj: ['orange', 'juice'],
   // "Oatly Original Oatmilk" scored 0 for "oat milk": one word, so neither query word was in the name (QA, 9 Nov 2026).
   oatmilk: ['oat', 'milk'],
+  // Whole Foods' "Strawberry Rhubarb Yoghurt" was its strawberries in three metros: the British spelling missed the trap.
+  yoghurt: ['yogurt'], yoghurts: ['yogurt'],
   // One spelling each, so "bbq sauce" finds Sweet Baby Ray's Barbecue Sauce and "black-eyed peas"
   // finds Bush's Blackeye Peas (the holiday matrix).
   // One token: split, its "in" made the "tuna in oil" rule skip the next words, so "Bone-In Butt Pork
@@ -62,6 +67,9 @@ const PHRASES = [
   // label is forgiven in BENIGN_BEFORE, so the words still answer a search for vitamins.)
   [/\btender (?:and |n )?juicy\b/g, 'juicy'], [/\bbroth[- ]basted\b/g, 'basted'],
   [/\bdry[- ]toasted\b/g, 'toasted'],
+  // The film of ice on raw frozen poultry and fish, not a sweet glaze: Walmart's "Great Value Chicken Party Wings,
+  // Ice Glazed" scored 0.47 (the Big Game list, 29 Dec 2026).
+  [/\bice[- ]glazed\b/g, ''],
   // The trade's other names for the same can or bag: Ocean Spray's catalogue says "Whole Cranberry
   // Sauce" (69 store rows missed "whole berry cranberry sauce"), French's own product is "Crispy
   // Fried Onions" (the brand alone supplied 'french'; every store brand was hidden), and
@@ -69,6 +77,9 @@ const PHRASES = [
   [/\bwhole cranberry sauce\b/g, 'whole berry cranberry sauce'], [/\bcranberry sauce whole\b(?! berr)/g, 'whole berry cranberry sauce'],
   [/\bcrispy fried onions?\b|\bfried onions? crispy\b/g, 'french fried onion'],
   [/\bbrown (?:and |n )?serve rolls?\b/g, 'brown and serve dinner roll'],
+  // The Lunar New Year run (29 Dec 2026): "pak choi" and "bokchoy" found no bok choy, and H Mart's "Hanrabong
+  // Mandarine" is a mandarin.
+  [/\b(?:bok|pak|pac|pok|boc|buk)[- ]?cho[iy]\b/g, 'bok choy'], [/\bmandarines?\b/g, 'mandarin'],
 ];
 
 // Words that turn a product into something else when they FOLLOW the searched noun:
@@ -203,7 +214,7 @@ const NON_GROCERY_RE = /\b(?:satin flowers?|silk flowers?|artificial flowers?|fa
 // from the live rerun (26 Oct): ALDI's "Kirkton House Fall Napkins, Pumpkin" was the best pumpkin in
 // nine states. Thanksgiving's (3 Nov) are the table and the roasting pan: a turkey centerpiece, a
 // gravy boat, a pie crust shield, a baster, turkey-size oven bags and a roasting rack.
-const NON_FOOD_RE = /\b(?:(?:eye |face |sheet |sleep )?masks?|(?:ice |candy |chocolate |silicone |cake |cookie )?molds?|moulds?|tablecloths?|table ?covers?|table runners?|placemats?|napkins?|paper (?:plates?|cups?|bowls?|towels?)|(?:dessert|dinner|party|luncheon|beverage|cocktail) plates?|stencils?|balloons?|(?:glow|magic|bubble|wizard|witch|fairy|pumpkin|light-?up) wands?|glow sticks?|scratch art|coloring (?:books?|pages)|stickers?|costumes?|carving (?:kits?|tools?|sets?)|craft kits?|(?:baking|cake|muffin|loaf|sheet|roasting|bundt|pie|springform|cupcake) pans?|bakeware|silicone|\d+ in 1 lights?|flashlights?|night ?lights?|tea lights?|wax melts?|candles?|centerpieces?|gravy boats?|gravy separators?|basters?|pie (?:crust )?shields?|(?:roasting|roaster|turkey) racks?|roaster pans?|foil roasters?|oven (?:[a-z]+ )?bags?|turkey lifters?|(?:meat |oven )?thermometers?|cookie cutters?|(?:dish|kitchen|hand|tea) towels?|plush)\b/;
+const NON_FOOD_RE = /\b(?:(?:eye |face |sheet |sleep )?masks?|(?:ice |candy |chocolate |silicone |cake |cookie )?molds?|moulds?|tablecloths?|table ?covers?|table runners?|placemats?|napkins?|paper (?:plates?|cups?|bowls?|towels?)|(?:dessert|dinner|party|luncheon|beverage|cocktail) plates?|stencils?|balloons?|(?:glow|magic|bubble|wizard|witch|fairy|pumpkin|light-?up) wands?|glow sticks?|scratch art|coloring (?:books?|pages)|stickers?|costumes?|carving (?:kits?|tools?|sets?)|craft kits?|(?:baking|cake|muffin|loaf|sheet|roasting|bundt|pie|springform|cupcake) pans?|bakeware|silicone|\d+ in 1 lights?|flashlights?|night ?lights?|tea lights?|wax melts?|candles?|centerpieces?|gravy boats?|gravy separators?|basters?|pie (?:crust )?shields?|(?:roasting|roaster|turkey) racks?|roaster pans?|foil roasters?|oven (?:[a-z]+ )?bags?|turkey lifters?|(?:meat |oven )?thermometers?|cookie cutters?|(?:dish|kitchen|hand|tea) towels?|plush|(?:avocado|apple|cheese|egg|onion|potato) (?:slicers?|savers?|tools?|corers?|mashers?))\b/;
 
 /**
  * Qualifiers that turn a trap noun back into an ordinary description of the searched product.
@@ -218,7 +229,7 @@ const NON_FOOD_RE = /\b(?:(?:eye |face |sheet |sleep )?masks?|(?:ice |candy |cho
 // From the Christmas run: "Sprinkles Mix" is sprinkles; "Ocean Spray" is a brand, not a household
 // spray (its Jellied Cranberry Sauce scored 0.37 and was refused in every cranberry search); and a
 // "Juice Cocktail" is juice, not alcohol.
-const BENIGN_AFTER = { cream: new Set(['sweet', 'whipping']), mix: new Set(['sprinkle']), spray: new Set(['ocean']), cocktail: new Set(['juice']), concentrate: new Set(['from']), squash: new Set(['zucchini', 'yellow', 'summer', 'butternut', 'acorn']) };
+const BENIGN_AFTER = { __proto__: null, cream: new Set(['sweet', 'whipping']), mix: new Set(['sprinkle']), spray: new Set(['ocean']), cocktail: new Set(['juice']), concentrate: new Set(['from']), drop: new Set(['dew']), squash: new Set(['zucchini', 'yellow', 'summer', 'butternut', 'acorn']) };
 /** The mirror image: a trap noun forgiven when the word right AFTER it names what it is. "King
  * Oyster Mushrooms" are mushrooms, so 'oyster' must not bury them in a mushroom search. */
 // Bread flour is flour: 'bread' is a trap so that "banana bread" is not bananas.
@@ -227,7 +238,9 @@ const BENIGN_AFTER = { cream: new Set(['sweet', 'whipping']), mix: new Set(['spr
 // "Vitamin D" (or "Vitamins A & D") on a label is a fortification, not the supplement aisle:
 // "Carnation Evaporated Milk Vitamin D" and every "Vitamin D Whole Milk" scored 0.40 (19 Nov 2026).
 // Roll butter is butter in a roll ("Minerva Dairy Amish Roll Butter"), not a bread roll.
-const BENIGN_BEFORE = { oyster: new Set(['mushroom']), bread: new Set(['flour']), pecan: new Set(['smoked', 'wood']), pet: new Set(['evaporated']), vitamin: new Set(['d', 'a']), roll: new Set(['butter']) };
+// Cracker Barrel is a cheese maker and a cracker cut a slice of cheese: both read as crackers, so every Cracker
+// Barrel cheddar scored 0.37 for "cheddar cheese" (29 Dec 2026).
+const BENIGN_BEFORE = { __proto__: null, oyster: new Set(['mushroom']), cream: new Set(['cracker']), cheese: new Set(['cracker']), bread: new Set(['flour']), pecan: new Set(['smoked', 'wood']), pet: new Set(['evaporated']), vitamin: new Set(['d', 'a']), roll: new Set(['butter']), cracker: new Set(['barrel', 'cut']), macaroni: new Set(['product']) };
 // ...and it does not come between a base and its noun: "Weis Quality Evaporated Vitamin D Milk" is
 // evaporated milk, not milk. The index of the word before the label, or before the noun.
 function beforeLabel(words, headIdx) {
@@ -256,7 +269,10 @@ const CHEESE_NAMES = new Set(['gruyere', 'cheddar', 'mozzarella', 'parmesan', 'p
 // price per gallon it was Bravo's heavy cream in Queens (every cached answer re-scored, 20 Nov 2026).
 // Only beside cream and milk: "Farina 00" is Italian flour, and farina a hot cereal (the review).
 const NOT_DAIRY_WORDS = new Set([...CHEESE_NAMES, 'farina']);
-const HEAD_TRAPS = { milk: NOT_DAIRY_WORDS, cream: NOT_DAIRY_WORDS, butter: CHEESE_NAMES, gravy: new Set(['granule']) };
+// The varieties a shopper searches by. Not "queso", which is the dip as often as the cheese.
+const CHEESE_VARIETIES = new Set([...CHEESE_NAMES, 'ricotta', 'romano', 'jack'].filter((w) => !['queso', 'cheesecake', 'fromage', 'kase'].includes(w)));
+// Neufchatel is cream cheese with a third less fat, and a search for cheese is not answered by cream cheese.
+const HEAD_TRAPS = { __proto__: null, cheese: new Set(['neufchatel']), milk: NOT_DAIRY_WORDS, cream: NOT_DAIRY_WORDS, butter: CHEESE_NAMES, gravy: new Set(['granule']) };
 
 // Plant bases in front of the noun make a different product: "almond milk", "coconut milk", "oat creamer".
 const ALT_BASE = new Set(['almond', 'oat', 'oatmilk', 'soy', 'coconut', 'cashew', 'rice', 'hemp', 'macadamia', 'pea', 'plant', 'pistachio', 'flax', 'banana', 'evaporated', 'condensed', 'powdered', 'dry', 'goat']);
@@ -278,7 +294,7 @@ const FLAVOR = new Set(['chocolate', 'strawberry', 'vanilla', 'banana', 'caramel
 // brownies are chocolate. Without this, "Brach's Peppermint Candy Canes" scored 0.46 against
 // "candy canes" and every real cane was refused, leaving a light-up lawn stake as the best price
 // (the Christmas run). Keyed by a word of the query.
-const INHERENT_FLAVOR = { cane: new Set(['peppermint']), bark: new Set(['peppermint', 'chocolate']), fudge: new Set(['chocolate']), brownie: new Set(['chocolate']), truffle: new Set(['chocolate']), cocoa: new Set(['chocolate']), tomato: new Set(['cherry']), tomatoes: new Set(['cherry']) };
+const INHERENT_FLAVOR = { __proto__: null, cane: new Set(['peppermint']), bark: new Set(['peppermint', 'chocolate']), fudge: new Set(['chocolate']), brownie: new Set(['chocolate']), truffle: new Set(['chocolate']), cocoa: new Set(['chocolate']), tomato: new Set(['cherry']), tomatoes: new Set(['cherry']) };
 
 // Words that describe, rather than change, what a particular query asks for. The trap and flavour
 // rules are general ("beef" before a noun usually makes it a different food), but for some queries
@@ -287,8 +303,10 @@ const INHERENT_FLAVOR = { cane: new Set(['peppermint']), bark: new Set(['pepperm
 // (test/qa-holiday-matrix.test.js), where each of these hid the real product from a holiday list.
 const BEEF_CUT = ['beef', 'bone', 'frozen', 'smoked'];
 const ANIMALS = ['beef', 'pork', 'chicken', 'turkey', 'lamb', 'bone', 'frozen', 'smoked'];
-const ALCOHOL_WORDS = ['wine', 'red', 'white', 'rose', 'sparkling', 'chardonnay', 'merlot', 'cabernet', 'pinot', 'sauvignon', 'riesling', 'moscato', 'zinfandel', 'malbec', 'prosecco', 'cellars', 'winery', 'vineyard', 'brut', 'champagne', 'cava'];
-const QUERY_ALLOWS = Object.fromEntries(Object.entries({
+const ALCOHOL_WORDS = ['wine', 'red', 'white', 'rose', 'sparkling', 'chardonnay', 'merlot', 'cabernet', 'pinot', 'sauvignon', 'riesling', 'moscato', 'zinfandel', 'malbec', 'prosecco', 'cellars', 'winery', 'vineyard', 'brut', 'champagne', 'cava',
+  // "Extra Dry" is a sweetness, not dry milk: Cook's 1.5 L Extra Dry (Ralphs) scored 0.50.
+  'dry'];
+const QUERY_ALLOWS = Object.assign(Object.create(null), Object.fromEntries(Object.entries({
   wine: ALCOHOL_WORDS, prosecco: ALCOHOL_WORDS, champagne: ALCOHOL_WORDS,
   // Beef only for steak and brisket: "Pork Brisket Sparerib Strip" won Hanukkah brisket and "Pork Shoulder
   // Steak" Valentine's steak (the state x holiday audit), a different animal at a different price.
@@ -297,8 +315,23 @@ const QUERY_ALLOWS = Object.fromEntries(Object.entries({
   turkey: ['frozen'], ham: ['honey', 'spiral', 'smoked', 'pork', 'glazed', 'cooked'],
   bun: ['hot', 'dog', 'hamburger', 'seed', 'sesame'], croissant: ['butter', 'mini'], flower: ['bouquet', 'cut', 'mixed'],
   pumpkin: ['pie', 'carving'], stuffing: ['mix', 'turkey', 'chicken', 'cornbread', 'herb', 'seasoned', 'broth', 'flavor', 'flavored'],
-  candy: ['snack', 'halloween', 'chocolate', 'assortment'], wrapper: ['wrap', 'round', 'frozen'], chip: ['potato', 'tortilla', 'kettle'],
+  candy: ['snack', 'halloween', 'chocolate', 'assortment'], wrapper: ['wrap', 'round', 'frozen', 'noodle'], chip: ['potato', 'tortilla', 'kettle'],
   tortilla: ['taco', 'soft'], tortillas: ['taco', 'soft'], chocolate: ['bar', 'dark'], pea: ['dry', 'dried'], peas: ['dry', 'dried'], filling: ['mix'],
+  // Black-eyed peas are beans, and come seasoned and frozen: Stater Bros' "Blackeye Peas Beans" (15 oz, 99c) and
+  // Bravo's "Iberia Black Eyed Beans" (16 oz, 79c) were refused on 'bean', Publix's Luck's "Seasoned with Pork"
+  // (87c) on 'seasoned' (the New Year's list, 29 Dec 2026).
+  eyed: ['bean', 'seasoned', 'frozen'],
+  // Rice and dried noodles are noodles: Grocery Outlet's "Pad Thai Rice Noodle" scored 0.47 for "noodles" where
+  // spaghetti scored 0.87 (the Lunar New Year run, 29 Dec 2026).
+  noodle: ['rice', 'dry', 'dried'],
+  // Neufchatel answers "cream cheese", not "cheese" (HEAD_TRAPS).
+  cream: ['neufchatel'], neufchatel: ['cheese', 'cream'],
+  // A cheese searched for by its variety is named with the word: "cheddar" refused "Kraft Sharp Cheddar Cheese"
+  // (0.40), and so did mozzarella, parmesan, feta and the rest (29 Dec 2026). Smoked gouda is a gouda.
+  ...Object.fromEntries([...CHEESE_VARIETIES, 'queso'].map((w) => [w, ['cheese', 'smoked']])),
+  cheese: ['smoked'], string: ['snack'],
+  // Fish and mozzarella sticks are breaded and frozen: "Great Value Breaded Fish Sticks, Frozen" scored 0.31.
+  stick: ['breaded', 'battered', 'frozen'],
   watermelon: ['mini', 'seedless', 'personal'], bar: ['oat', 'honey'], bacon: ['smoked', 'hardwood', 'pork'],
   // The Thanksgiving food styles run: chitterlings and andouille are pork (andouille is a sausage),
   // tamales come pork, chicken or cheese, tres leches is a cake, flan is caramel custard, a boxed
@@ -316,7 +349,11 @@ const QUERY_ALLOWS = Object.fromEntries(Object.entries({
   // Kroger's "Chicken Flavored Stuffing Mix", "Beef Flavored" gravy at Food Lion and Walmart, a
   // "Graham Cracker" or "All Butter" pie crust, Costco's "All Butter Dinner Rolls".
   roll: ['butter', 'buttery'],
-}).map(([k, v]) => [k, new Set(v)]));
+  // Nabisco's and Kellogg's catalogue names end in "Lunch Snacks" ("Premium Original Saltine Crackers,
+  // Lunch Snacks 16 oz" 0.22, "Ritz Original Crackers, Snacks For Kids And Adults" 0.05), and a cracker
+  // can be a butter, seed or crisp one (the New Year's run, 29 Dec 2026).
+  cracker: ['snack', 'kids', 'kid', 'butter', 'crisp', 'seed', 'oat'],
+}).map(([k, v]) => [k, new Set(v)])));
 // Products that normally come in flavours, where a flavour word is the variety, not a different food.
 // A holiday roast is named for its flavour: Whole Foods' "Hazelnut Cranberry Plant Based Roast"; so are
 // flan and tres leches ("Goya Coconut Flan", "Strawberry Tres Leches Cake").
@@ -334,6 +371,8 @@ const HEAD_COMPOUNDS = ['peanut butter cup', 'bacon bit', 'corn flake', 'corn to
   'pumpkin pie',
   // Celery root (celeriac) is another vegetable: Food Bazaar's "Celery Root (Knob)" answered "celery" (Thanksgiving, NYC).
   'celery root',
+  // A cheese dip answered "salsa" at ALDI (the Big Game list, 29 Dec 2026).
+  'salsa con queso',
   // King oyster mushrooms are mushrooms: 99 Ranch's answered "oysters" in Houston (the Thanksgiving food styles run).
   'oyster mushroom',
   // Snack sticks: "Archer Beef Sticks with Prime Rib" (Meat Jerky) answered "prime rib" in Atlanta.
@@ -385,6 +424,7 @@ const CRANBERRY_SAUCE_OTHER_BASES = ['horseradish sauce', 'chipotle sauce', 'dip
 // Tokenised with the matcher's own tokens() ("tortillas" stays "tortillas"), on first use: tokens()
 // depends on constants declared further down this file.
 let compounds = null;
+const SOUR_CREAM_ONION_RE = /\bsour cream (?:and |& ?|n )?onions?\b/;
 const compoundTokens = () => (compounds ||= { head: HEAD_COMPOUNDS.map((p) => tokens(p)), modifier: MODIFIER_COMPOUNDS.map((p) => tokens(p)), cranberrySauce: CRANBERRY_SAUCE_OTHER_BASES.map((p) => tokens(p)) });
 // Plural-blind: singular() keeps "tortillas" and "peas" (their -as ending), so compare stems.
 // endsWith/slice, not replace(/s$/): tokens hold no newline, so the two agree, and this runs for
@@ -415,9 +455,38 @@ const CUTS = new Set(['wing', 'drumstick', 'thigh', 'breast', 'leg', 'tenderloin
 const PRODUCE_HEAD_RE = /^(?:asparagus|carrot|celery|onion|cabbage|potato|cilantro|parsley|basil|choy|broccoli|spinach|kale|lettuce|mushroom|pepper|cucumber|zucchini|garlic|ginger|scallion|avocado)$/;
 // "Prepared Potatoes" held H Mart's "HAITAI Baked Sweet Potato" 5 ct (the Newark rerun); prepared produce
 // (cut celery, diced onions) is still the produce.
-const PREPARED_AISLE_RE = /\b(?:meals?|entrees?|dinners?|desserts?|bakery|pastr(?:y|ies)|dumplings?|snacks?|sides|prepared (?!produce|vegetables?|veggies|fruits?))\b/;
+const PREPARED_AISLE_RE = /\b(?:meals?|entrees?|dinners?|desserts?|bakery|pastr(?:y|ies)|dumplings?|snacks?|soups?|sides|prepared (?!produce|vegetables?|veggies|fruits?))\b/;
+// An aisle that names cheese itself ("Snack Cheese", "Cheese & Crackers") holds cheese; "Cheese Crisps" and
+// "Boxed Macaroni and Cheese" do not.
+const CHEESE_AISLE_RE = /(?<!\bmacaroni and )(?<!\bmac and )\bcheeses?\b(?! (?:crisps?|flavou?red|puffs?|crackers?|popcorn)\b)/;
+const CHEESE_DISH_AISLE_RE = /\b(?:snacks?|chips?|crisps?|crackers?|croutons?|biscuits?|popcorn|puffs?|breads?|toast|bakery|bagels?|pizzas?|macaroni|noodles?|soups?|sandwich(?:es)?|sausages?|meals?|entrees?|dinners?|mozzarella sticks)\b/;
+const cheeseDishAisle = (cat) => CHEESE_DISH_AISLE_RE.test(cat) && !CHEESE_AISLE_RE.test(cat);
 // Shallots: Albertsons' and Vons' "Onions Shallots" answered Las Vegas's onions (the Thanksgiving core list).
 const PRODUCE_WORD_RE = /^(?:shallot|leek|onion|tomato|tomatoe|jalapeno|pepper|garlic|carrot|celery|potato|lime|lemon|apple|banana|strawberry|blueberry|mango|pineapple|cucumber|spinach|kale|cilantro|parsley|basil|mushroom|corn|pea|bean|avocado)$/;
+// A pizza is named for its toppings and its crust, and is a frozen meal: "Red Baron Four Cheese Pizza" and
+// "Jack's Original Thin Crust Sausage Pizza" scored 0.35 to 0.40 and Erewhon's cheapest, "Against The Grain ... Nut
+// Free", 0.33 (the Big Game list, 29 Dec 2026). Only where the pizza is what is searched for (a "pizza crust" is not
+// a cheese pizza), and only where the store files the product as one: "Pizza Cheese" (Shredded Cheese) and a
+// "Sausage Pizza Topping" are not pizzas. With no aisle named, not where the word comes straight after "pizza".
+const PIZZA_WORDS = ['cheese', 'sausage', 'beef', 'chicken', 'bacon', 'ham', 'taco', 'stuffed', 'smoked', 'bread', 'meal', 'dinner', 'entree',
+  'sauce', 'pesto', 'cracker', 'pork', 'potato', 'honey', 'mini', 'grain', 'ricotta', 'goat', 'spread', 'seasoned', 'nut', 'vodka'];
+const PIZZA_FOR_RE = new RegExp(`\\bpizzas? (?:${PIZZA_WORDS.join('|')})\\b`, 'i');
+const filedAsPizza = (p) => (p.category ? /\bpizzas?\b/.test(normalize(p.category)) : !PIZZA_FOR_RE.test(p.name || ''));
+// What is made with or like a pizza and is not one: Cermak's "Tiseo's Frozen Pizza Dough" was Chicago's best frozen
+// pizza and Annie's Pizza Poppers PCC's (the Big Game list, 29 Dec 2026). Not a crust by its name: DiGiorno's catalogue
+// name is "Pepperoni Pizza - Crispy Pan Pizza Crust". The aisle says it for crusts.
+const NOT_A_PIZZA_RE = /\bpizzas? (?:dough|sauce|rolls?|bites?|bagels?|puffs?|poppers?|snacks?|logs?|pockets?|sticks?|cupcakes?|kits?|toppings?|seasoning|flavou?r(?:ed)?)\b|\b(?:hot pockets?|lunchables?|calzones?|stromboli|empanad(?:a|illa)s?|bagel bites|mini bagels?)\b/;
+const NOT_A_PIZZA_AISLE_RE = /\b(?:doughs?|crusts?|flours?|snacks?|snack packs|pockets|sandwiches|sauces?|chips|garlic bread|breadsticks|rolls)\b/;
+// A cola or a "Fruit Flavored Soda" is a soda whether or not its name says so (ALDI's "Summit Cola", Pepsi, Publix
+// Cola), where the store files it as one. Not baking soda or club soda, and not "Sodas & Mixers", which mixes them.
+const SODA_WORDS = ['cream', 'drop', 'twist', 'drink']; // "Virgil's Cream Soda", "Big K Soda, Citrus Drop", "Sprite Soda Soft Drink"
+const SODA_AISLE_RE = /(?<!\b(?:baking|club) )\b(?:colas?|sodas?)$/;
+// Fermented or pickled cabbage is not a cabbage: Whole Foods' "Organic Red Beet & Cabbage Kraut", 18 oz, was its
+// only cabbage in Dallas, and a store that names an aisle files it under Sauerkraut, Kimchi or Pickled Vegetables
+// (the New Year's list, 29 Dec 2026).
+const FERMENTED_RE = /\b(?:kraut|sauerkraut|kimchi|pickled)\b/;
+// ...and the searches that ask for the jar: "cocktail onions" had one store left of five, "sushi ginger" none (the last review).
+const FERMENTED_SEARCH_RE = /\b(?:kraut|sauerkraut|kimchi|pickled|preserved|sour|cocktail|sushi|gari)\b/;
 const FRESH_VEG_MEAT_RE = /^(?:asparagus|carrot|celery|onion|cabbage|potato|cilantro|choy|broccoli|spinach|kale|lettuce|mushroom|pepper|cucumber|zucchini|beef|brisket|ham|chicken|pork|lamb|turkey|steak)$/;
 const SHELF_FORM_RE = /\b(?:canned|dehydrated|freeze[- ]?dried)\b/;
 
@@ -469,15 +538,22 @@ function normalizeUncached(s) {
  * mis-stemmed word that is in neither set costs nothing.
  */
 const IE_PLURALS = new Set(['cookies', 'brownies', 'smoothies', 'veggies', 'hoagies']);
+// An -as ending stays (below), but the aisle every store files a pizza under is "Frozen Pizzas": kept whole, it
+// said nothing for "pizza", so a pizza whose own name leaves out "frozen" scored 0.44 for "frozen pizza" and ALDI,
+// Costco and Stew Leonard's had none (the Big Game list, 29 Dec 2026). Only pizzas: "tortillas" and "peas" have
+// entries of their own in the lists here, and "Sodas & Mixers" (Trader Joe's) holds lemonade and coconut water.
+const AS_PLURALS = new Set(['pizzas']);
 
 export function singular(w) {
   if (w.length <= 3 || /\d/.test(w)) return w;
+  if (AS_PLURALS.has(w)) return w.slice(0, -1);
   if (/(ss|us|is|as)$/.test(w)) return w;
   if (IE_PLURALS.has(w)) return w.slice(0, -1);
   if (w.endsWith('ies') && w.length > 4) return w.slice(0, -3) + 'y';
   if (/(oes)$/.test(w)) return w.slice(0, -2);
   if (/(ches|shes|xes|zes|sses)$/.test(w)) return w.slice(0, -2);
-  if (w.endsWith('ves') && w.length > 5) return w.slice(0, -3) + 'f';
+  // "preserves" became "preserf" and missed the trap: Trader Joe's jam was its strawberries in all six metros.
+  if (w.endsWith('ves') && w.length > 5 && w !== 'preserves') return w.slice(0, -3) + 'f';
   if (w.endsWith('s')) return w.slice(0, -1);
   return w;
 }
@@ -506,7 +582,10 @@ function tokensUncached(s) {
 }
 
 // Product words that imply another word ("ground chuck" is ground beef).
-const IMPLIES = { champagne: ['sparkling', 'wine'], prosecco: ['sparkling', 'wine'], cava: ['sparkling', 'wine'], frank: 'dog', chuck: 'beef', sirloin: 'beef', brisket: 'beef', ribeye: ['beef', 'rib'], kcup: 'coffee', 'k-cup': 'coffee', espresso: 'coffee', cage: 'egg', clementine: 'mandarin', cutie: 'mandarin', tp: 'toilet',
+const IMPLIES = { __proto__: null, champagne: ['sparkling', 'wine'], prosecco: ['sparkling', 'wine'], cava: ['sparkling', 'wine'], frank: 'dog', chuck: 'beef', sirloin: 'beef', brisket: 'beef', ribeye: ['beef', 'rib'], kcup: 'coffee', 'k-cup': 'coffee', espresso: 'coffee', cage: 'egg', clementine: 'mandarin', cutie: 'mandarin', tp: 'toilet',
+  // Satsumas and tangerines are mandarins, and the trade counts them together: a bare "Satsuma" scored 0.00 for
+  // "mandarins" (the Lunar New Year run, 29 Dec 2026).
+  satsuma: 'mandarin', tangerine: 'mandarin',
   // Stuffing is sold as a mix whether or not the bag says so (Pepperidge Farm's "Herb Seasoned Classic
   // Stuffing"), and a pie shell is a pie crust (Marie Callender's "Deep Dish Pie Shells", and the Thanksgiving
   // food styles run's "Wholly Gluten Free Pie Shells"). Thanksgiving.
@@ -518,9 +597,13 @@ function productTokens(s) {
   return t;
 }
 
+// Plurals as typed: singular() keeps an -as word, and names say "Salsa", "Cola", "Tea". On the search's side only: on
+// the product's, "Sodas & Mixers" (Trader Joe's) is a mixed aisle.
+const AS_PLURAL_QUERIES = new Set(['sodas', 'colas', 'salsas', 'teas', 'pastas', 'granolas', 'lasagnas']);
 export function queryTokens(q) {
-  const t = tokens(q).filter((w) => !STOP.has(w));
-  return t.length ? t : tokens(q);
+  const all = tokens(q).map((w) => (AS_PLURAL_QUERIES.has(w) ? w.slice(0, -1) : w));
+  const t = all.filter((w) => !STOP.has(w));
+  return t.length ? t : all;
 }
 
 /**
@@ -541,6 +624,31 @@ const WANTS_BABY_RE = /\bbaby (?:food|formula|cereal|wipes?)\b|\bformula\b|\bger
 // Fresh fruit bought loose, for the processed-category rule in relevance(). Not vegetables: frozen
 // green beans are a fair answer to "green beans" (the Thanksgiving run), frozen banana slices are not.
 const FRESH_FRUIT_RE = /\b(?:mandarins?|clementines?|tangerines?|bananas?|plantains?|apples?|oranges?|lemons?|limes?|grapefruits?|avocados?|mangos?|mangoes|pears?|peach(?:es)?|nectarines?|plums?|kiwis?|grapes?|strawberr(?:y|ies)|blueberr(?:y|ies)|raspberr(?:y|ies)|blackberr(?:y|ies)|cherr(?:y|ies)|pineapples?|melons?|watermelons?|cantaloupes?|tomato(?:es)?)\b/;
+// "Whole tomatoes" and "ground tomatoes" are cans, though SOFT holds both words.
+const bareFruit = (qt) => qt.filter((w) => FRESH_FRUIT_RE.test(w)).length === 1 && qt.every((w) => FRESH_FRUIT_RE.test(w) || (SOFT.has(w) && w !== 'whole' && w !== 'ground'));
+const BERRY_RE = /^(?:straw|blue|rasp|black)berry$/;
+// A pound the store files with the fresh ones stays, whatever its name: Instacart's own address for that pound is "whole-strawberries-1-lb".
+const frozenBerryName = (head, name, p) => {
+  const big = p.dim === 'weight' && p.base >= 32;
+  return BERRY_RE.test(head) && ((/\bwhole (?:unsweetened )?(?:[a-z]+ )?[a-z]+berries\b/.test(name) && (!p.category || big)) || (/\bsliced\b/.test(name) && !p.category && big));
+};
+const MIXED_FRUIT_AISLE_RE = /\bmixed fruits?\b/;
+// ...and the foods that take a fruit's name in a store that names no aisle (Whole Foods' "Strawberry Soft Licorice").
+const FRUIT_IN_JUICE_RE = /\blicorice\b|\bshortcake\b|\bkombucha\b|\bsodas?\b|\bin (?:[a-z0-9%]+ ){0,5}juice\b|\bbeverage\b/;
+// What a can or jar is packed in, however long the label's phrase: "in 100% Pineapple Juice", "in Extra Virgin Olive Oil".
+const PACKED_IN = new Set(['juice', 'syrup', 'water', 'oil', 'brine']);
+// ...and what it is packed in is not the product: "Dole Pineapple Chunks in 100% Pineapple Juice" answered "pineapple
+// juice", Hunt's tomatoes in tomato juice "tomato juice" and chipotle peppers in adobo sauce "adobo sauce" (0.92 each,
+// 29 Dec 2026). "Made in Italy Tomato Sauce" is a sauce.
+const PACKING_HEADS = new Set(['juice', 'sauce', 'syrup', 'gravy', 'broth', 'brine', 'marinade']);
+const packedIn = (qNorm, name) => {
+  const at = name.lastIndexOf(` ${qNorm}`);
+  if (at < 0) return false;
+  const m = /^(.*?\S) in(?: [a-z0-9%&]+){0,4}$/.exec(name.slice(0, at));
+  return !!m && !/(?:^|\s)(?:made|crafted|grown|brewed|bottled|based|born)$/.test(m[1]);
+};
+// The forms a can holds, for a search that says "canned".
+const CAN_FORM_RE = /^(?:in |canned|diced|crushed|stewed|puree)/;
 // Supplements named after a food: Natural Grocers' "NaturesPlus Apple Pectin 500 mg Tablets",
 // 180 count, was Dallas's best "apples" at an estimated $0.30/lb (the nationwide audit).
 // A dose alone is not enough: "Lactaid Milk with Vitamin D 400 IU" and "Eggland's Best, 125 mg
@@ -733,6 +841,7 @@ const IMITATION_CATEGORY_RE = /\bmargarine|spreads?|substitutes?|alternatives?|n
 // product is vegetarian, a plant-based one is vegan. Dairy-free meets "vegan" only for a dairy food:
 // a dairy-free gravy can still be made with turkey stock.
 const DIET_MEETS = {
+  __proto__: null,
   vegan: ['vegan', 'plant'], plant: ['plant', 'vegan'], dairyfree: ['dairyfree', 'vegan', 'plant'],
   vegetarian: ['vegetarian', 'vegan', 'plant', 'meatless', 'veggie'], meatless: ['meatless', 'vegan', 'plant', 'vegetarian', 'veggie'],
 };
@@ -757,14 +866,138 @@ const WILD_RICE_BLEND_RE = /\b(?:long grain|brown|white|jasmine|basmati|grain)(?
 const CANDY_AISLE_RE = /\b(?:cand(?:y|ies)|confection(?:s|ery)?|gumm(?:y|ies)|chewy)\b/;
 const CANNED_NAME_RE = /\bin (?:light |heavy |extra light )?syrup\b|\bcanned\b/;
 
+// A shrimp cocktail is cooked shrimp with cocktail sauce, and the label says so in words this scorer
+// read as another product: 'sauce' and 'ring' names never reached the cut (ALDI's "Cooked Shrimp Ring
+// with Cocktail Sauce" scored 0.02, Kroger's "Shrimp Cocktail with Cocktail Sauce" 0.36), so the
+// cheapest shrimp cocktail was hidden in five of six metros (the New Year's run, 29 Dec 2026). For
+// that search only, the sauce it comes with is dropped from the name, and a ring, or cooked shrimp
+// that comes with sauce, is called what it is. Not a jar of sauce, nor a mix with other seafood.
+const COMES_WITH_SAUCE_RE = /,?\s*(?:\bwith\b|\band\b|&|\bw\/)\s*(cocktail\s+)?sauce\b.*$/i;
+const NOT_A_SHRIMP_COCKTAIL_RE = /\b(?:surimi|krab|crab|lobster|octopus|ceviche|calamari|raw|uncooked|fried|breaded)\b/i;
+const shrimpCocktailQuery = (qt) => qt.includes('shrimp') && qt.includes('cocktail') && !qt.includes('sauce');
+function shrimpCocktailName(name) {
+  const s = String(name || '');
+  if (NOT_A_SHRIMP_COCKTAIL_RE.test(s)) return s;
+  const m = COMES_WITH_SAUCE_RE.exec(s);
+  const own = m ? s.slice(0, m.index) : s;
+  if (!/\bshrimps?\b/i.test(own)) return s;
+  const served = /\brings?\b/i.test(own) || (!!m && (!!m[1] || /\bcocktail\b/i.test(s) || /\bcooked\b/i.test(own)));
+  return served && !/\bcocktail\b/i.test(own) ? `${own} cocktail` : own;
+}
+// The tomato-and-shrimp drink (Camaronazo) says "Shrimp Cocktail" and is sold by the bottle: it was Los
+// Angeles's best "shrimp cocktail", by the gallon, and put every real one out of the comparison.
+const SEAFOOD_WORDS = new Set(['shrimp', 'prawn', 'crab', 'lobster', 'oyster', 'clam', 'scallop', 'seafood']);
+const DRINK_AISLE_RE = /\b(?:juices?|mixers?|drinks?|beverages?|sodas?)\b/;
+// A wine aisle says what its bottles are: "House Wine Rose Bubbles" (Sparkling Rose) and "Scandi Brut"
+// (Champagne) name neither word of "sparkling wine". The whole aisle only: not Champagne Glasses.
+const SPARKLING_AISLE_RE = /^(?:champagnes?|proseccos?|cavas?|sparkling ros(?:e|es))$/;
+// Champagne in the name of something that is not the wine: Mainstays' "Champagne Flute" was Walmart's
+// "sparkling wine" in Queens, Tropi-Cola's "Cola Champagne Soda" scored as one at Cermak.
+const NOT_CHAMPAGNE_RE = /\bchampagne (?:flutes?|glass(?:es)?(?! (?:wine )?bottles?)|coupes?|soda|cola|vinegar|vinaigrette|truffles?|gumm(?:y|ies))\b|\bcola champagne\b/;
+// Wine coolers, bellinis and mimosas are mixed drinks: Matua's kiwi "Cooler" (Wine-Based Cocktails) won
+// Seattle's sparkling wine, BJ's "Verdi Raspberry Sparkletini" Queens'.
+const WINE_COCKTAIL_RE = /\b(?:bellinis?|mimosas?|sangrias?|spritz(?:er)?s?|coolers?|sparkletinis?|wine based cocktails?)\b/;
+// A cheese named only by its variety is still cheese: Whole Foods' "Sharp Cheddar", Fiesta's "SHARP CHEDDAR
+// 2LB" and Key Food's "Shredded Mozzarella" scored 0.00 for "cheese", so Fiesta's cheese was Velveeta (the New
+// Year's run, 29 Dec 2026). For a cheese search only, when the variety ends the name (after its size) and the
+// aisle, if the store names one, is cheese.
+const CHEESE_FORM_WORDS = new Set(['shredded', 'shred', 'sliced', 'slice', 'block', 'grated', 'crumbled', 'crumble', 'sharp', 'mild', 'aged', 'white', 'yellow', 'medium', 'smoked']);
+/** Cheese and nothing else: "cheese", "sharp cheddar", "shredded pepper jack cheese". */
+const cheeseSearch = (qt) => qt.some((w) => w === 'cheese' || CHEESE_VARIETIES.has(w)) && qt.every((w) => w === 'cheese' || CHEESE_VARIETIES.has(w) || SOFT.has(w) || CHEESE_FORM_WORDS.has(w) || (w === 'pepper' && qt.includes('jack')));
+const CHEESE_VARIETY_END_RE = /\b(?:cheddar|mozzarella|parmesan|parmigiano(?: reggiano)?|gouda|provolone|muenster|colby(?:[ -]jack)?|swiss|(?:monterey|pepper)[ -]jack|havarti|brie|feta|gruyere|asiago|fontina|manchego|romano|jarlsberg|cotija)(?: (?:fresh|natural|reserve))?(?: (?:fine|regular|thick|thin|cracker) cuts?)?(?: (?:slices?|shreds?|shredded|blocks?|balls?|wheels?|wedges?|crumbles?|sticks?|singles|bars?|logs?|pearls?))?(?: \d+(?:\.\d+)?(?:[ -]?(?:oz|lbs?|ct|count|pk|pack|g|kg))?)*$/;
+const CHEESE_AISLE_NAME_RE = /\b(?:cheeses?|cheddar|mozzarella|parmesan|gouda|provolone|muenster|colby|swiss|jack|havarti|brie|feta|gruyere|asiago|romano|dairy|deli)\b/;
+const NOT_A_CHEESE_RE = /\b(?:goldfish|booty|smartfood|cheez|puffs?|popcorn|chips?|crackers?(?! (?:cuts?|barrel)\b)|crisps?|curls?|pretzels?|flavou?r(?:ed)?|sauce|dip|soup|bread|bagels?|sausages?|jerky|nuts?|almonds?|cashews?|chard|steaks?|cocoa|chocolate|mushrooms?|salad|pasta|macaroni|shells?|ravioli|pizza|burgers?|sandwich(?:es)?|kits?|mix)\b/;
+function cheeseVarietyName(product) {
+  const n = normalize(product.name || '');
+  if (/\bcheeses?\b/.test(n) || !CHEESE_VARIETY_END_RE.test(n) || NOT_A_CHEESE_RE.test(n)) return product.name;
+  const cat = normalize(product.category || '');
+  return cat && (!CHEESE_AISLE_NAME_RE.test(cat) || cheeseDishAisle(cat)) ? product.name : `${product.name} cheese`; // Annie's "Shells & White Cheddar" is macaroni
+}
+const CRACKER_CHEESE_RE = /\bcracker (?:cuts?|barrel)\b/;
+const CRACKER_JACK_RE = /\bcracker ?jacks?\b/;
+// Fresh mozzarella says so, or says its shape: ALDI's "Happy Farms Mozzarella Cheese Block" and Costco's Galbani answered
+// "fresh mozzarella". Two stores have the word in their own name (Fresh Thyme Market, The Fresh Market).
+const FRESH_MOZZARELLA_RE = /\b(?:fresh(?! (?:thyme|market)\b)|(?<!\bcheese )balls?|pearls?|perlin[ei]|ciliegin[ei]|bocconcin[io]|ovolin[ei]|burrata|bufala|buffalo|logs?|knots?|braids?|braided|hand ?(?:wrapped|made))\b/;
+const DRY_MOZZARELLA_RE = /\b(?:shred(?:s|ded)?|string|low[ -]moist(?:ure)?)\b/;
+// Several cheeses in one bag or on one tray: Costco's "Cheddar Jack" and Sam's Club's "3 Cheese Blend" were the best
+// "cheddar", and the blend the best "provolone cheese" (the review).
+const CHEESE_BLEND_AISLE_RE = /\b(?:cheese blend|party trays?)\b/;
+// A search for chocolate itself, plain or by kind. Not "hot", "baking" or "mexican" chocolate, nor any longer search.
+const CHOCOLATE_KINDS = new Set(['chocolate', 'dark', 'milk', 'white', 'assorted', 'belgian', 'swiss', 'valentine', 'holiday', 'christmas']);
+const chocolateSearch = (qt) => qt[qt.length - 1] === 'chocolate' && qt.every((w) => CHOCOLATE_KINDS.has(w) || SOFT.has(w));
+// Chocolate is a flavour in every other aisle: Costco's "Dolce Mia Chocolate Dream Italian Dessert Collection" (Other
+// Bakery Desserts), Trader Joe's "Chocolate Brooklyn Babka" (Sweet Stuff) and "Chocolate Mascarpone" (Cream and Creamy
+// Cheeses) won five of six metros. A store that names an aisle files chocolate under chocolate or candy.
+const CHOCOLATE_AISLE_RE = /\bchocolates?\b(?! (?:chips?|milks?|syrups?|sauces?|spreads?|cakes?|cookies?|puddings?|drinks?|pies?|wines?|pretzels?|crackers?|covered (?:pretzels?|crackers?|cookies?)|ice)\b)|\bcand(?:y|ies)\b|\bconfection(?:s|ery)?\b|\bgifts?\b|\bunclassifiable\b/;
+// ...and the names that say it is another food, or for baking, for the stores that name none (Whole Foods) or mix them.
+const NOT_CHOCOLATE_NAME_RE = /\b(?:babkas?|brioches?|roscas?|conchas?|mascarpone|halva|tiramisu|mousse|tortes?|gelato|hot chocolate(?! bar)|drinking chocolate|baking|chunks|grahams?)\b/;
+const WINE_HEADS = new Set(['wine', 'champagne', 'prosecco', 'cava']);
+// A grape's or a colour's aisle holds wine whether or not the label says so: Costco's "Kirkland Signature
+// Cabernet Sauvignon, 3 L" and ALDI's "Franzia Crisp White" scored 0.00 for "wine". The whole aisle only. In an aisle shared
+// with beer and spirits (Trader Joe's "Wine, Beer & Liquor") the name must give the grape: "Charles Shaw Merlot" 0.38.
+const WINE_AISLE_RE = /^(?:cabernet (?:sauvignon|franc)|merlot|pinot noir|pinot gri(?:gio|s)(?: pinot gri(?:gio|s))?|chardonnay|sauvignon blanc|riesling|malbec|(?:white )?zinfandel|(?:pink |muscat )?moscato|(?:red|white|rhone|bordeaux) blend|rose|sangiovese|gamay|tempranillo|chenin blanc|garganega|vinho verde|montepulciano|syrah(?: shiraz)?|shiraz|grenache(?: rose)?|nebbiolo|port|champagne|prosecco|cava|sparkling rose)$/;
+const MIXED_WINE_AISLE_RE = /^(?=.*\bwines?\b)(?=.*\b(?:beers?|spirits|liquors?)\b)/;
+const GRAPE_RE = /\b(?:cabernet|merlot|pinot|chardonnay|sauvignon blanc|riesling|moscato|zinfandel|malbec|syrah|shiraz|sangiovese|chianti|rioja|tempranillo|viognier|grenache|nebbiolo|barolo|bordeaux|montepulciano|vinho verde|rose|(?:red|white) blend)\b/;
+const wineAisle = (cat, name) => WINE_AISLE_RE.test(cat) || (MIXED_WINE_AISLE_RE.test(cat) && GRAPE_RE.test(name));
+// Wine to cook with, or a dish made with it, by a name the 'cooking wine' compound does not see ("Wine Cooking Red").
+const WINE_FOOD_RE = /\b(?:cooking|jus|braised)\b/;
+// White zinfandel and white merlot are pink: Zinful's was BJ's best "white wine" once its aisle counted as wine.
+const PINK_WHITE_RE = /\bwhite (?:zinfandel|merlot)\b/;
+// Household goods named after a food or drink: Revlon's "Wine With Everything", "Bluey Magic Asparagus Wand".
+const GOODS_AISLE_RE = /\b(?:corkscrews?|lipsticks?|lip (?:liners?|gloss(?:es)?)|nail polish|kitchen (?:towels?|gadgets?)|books?|dolls?|toothpastes?|body sprays?|food clips?)\b/;
+// A steak search is for beef: a fish cut across the bone is another animal, as pork is (QUERY_ALLOWS), and 'salmon',
+// 'tuna' and 'fish' are traps already. Fiesta's catfish and 99 Ranch's "Buffalo Steak" (aisle Buffalo, the fish; bison has its
+// own aisle) were Dallas's second and third.
+const FISH_STEAK_RE = /\b(?:catfish|carp|shark|cod|swordfish|halibut|(?:sea ?)?bass|grouper|turbot|kingfish|escolar|swai|mahi|marlin|sturgeon|tilapia|trout|snapper|seafood|fish)\b/;
+const STEAK_WORDS = new Set(['steak', 'beef', 'ribeye', 'rib', 'eye', 'sirloin', 'flank', 'skirt', 'strip', 'new', 'york', 'ny', 't', 'bone', 'porterhouse', 'filet', 'mignon', 'tenderloin', 'round', 'chuck', 'top', 'bottom', 'flat', 'iron', 'tip', 'hanger', 'tomahawk', 'prime', 'choice', 'angus', 'wagyu']);
+const steakSearch = (qt) => qt[qt.length - 1] === 'steak' && qt.every((w) => STEAK_WORDS.has(w) || SOFT.has(w));
+const STEAK_DISH_AISLE_RE = /\b(?:meals?|entrees?|dinners?|jerky|meat substitutes?|vegetarian)\b/;
+const sparklingQuery = (qt) => WINE_HEADS.has(qt[qt.length - 1]) && (qt[qt.length - 1] !== 'wine' || qt.includes('sparkling') || qt.includes('champagne'));
+
+// Dumpling wrappers are sold as "wrappers", "wraps" and "skins", "won ton" and "pot sticker" in two words or one, and
+// gyoza and potsticker wrappers are the same round wrapper: Seattle's "dumpling wrappers" had no answer in 13 stores
+// with Town & Country's "Shirakiku Gyoza Wraps" in the results (the Lunar New Year run, 29 Dec 2026). The label only,
+// never the aisle: "Frozen Dumpling and Wonton Wraps" also holds empanada discs, lumpia and egg roll wrappers.
+const WRAPPER_HINT_RE = /\b(?:won[ -]ton|woton|pot[ -]sticker)|\b(?:skins?|wraps?|wrappers?)\b/i;
+const WRAPPER_PHRASE_RE = /\b(wontons?|gyozas?|potstickers?|dumplings?|egg ?rolls?|spring ?rolls?|lumpias?)\s+(?:skins?|wraps?|wrappers?)\b/gi;
+const wrapperWords = (s) => { const t = String(s || ''); return WRAPPER_HINT_RE.test(t) ? t.replace(/\bwon[ -]ton/gi, 'wonton').replace(/\bwoton/gi, 'wonton').replace(/\bpot[ -]sticker/gi, 'potsticker').replace(WRAPPER_PHRASE_RE, '$1 wrapper') : t; };
+const WRAPPER_NAME_RE = /\b(?:wonton|gyoza|potsticker|dumpling|roll|lumpia) wrapper\b/;
+const DUMPLING_WRAPPER_RE = /\b(?:gyoza|potsticker)s? (?:(?:gyoza|potsticker|dumpling)s? )*wrapper\b/;
+// A pasta shape is not "noodles" because its aisle is Egg Noodles: Woodman's "Creamette Mezze Penne" won Chicago.
+const PASTA_SHAPE_RE = /\b(?:spaghetti|penne|rigatoni|rotini|ziti|elbows?|macaroni(?! product)|shells?|farfalle|cavatappi|cellentani|fusilli|linguin[ei]|fettuccin[ei]|angel hair|capellini|lasagn[ae]|orzo|mostaccioli|gemelli|campanelle|bucatini|pappardelle|tagliatelle)\b/;
+
+const NOT_FOOD_RES = [NON_FOOD_CATEGORY_RE, NON_FOOD_RE, NON_GROCERY_RE, GOODS_AISLE_RE];
+
+/**
+ * Is the search this product's own full name? That is what its Watch button saves, and 2,765 of 63,101 captured products were
+ * refused under it (29 Dec 2026): a deli "Smoked Turkey Breast" is no "turkey breast", so its watch said "No matching products
+ * found". The website keeps the first 100 characters of a name. Three words at least, for a shorter name can be a food of its
+ * own ("Sweet Potatoes", canned), and not from an aisle of things that are not food: a candle is called "Pumpkin Spice Latte".
+ */
+function ownFullName(query, product) {
+  const q = normalize(query);
+  if (q.split(' ').length < 3) return false;
+  const names = [product.name || '', `${product.brand || ''} ${product.name || ''}`].map(normalize);
+  if (!names.some((n) => n === q || (query.length > 98 && n.startsWith(q)))) return false;
+  const aisle = normalize(product.category || '');
+  return !NOT_FOOD_RES.some((re) => re.test(aisle) && !re.test(q));
+}
+
 export function relevance(query, product, opts = {}) {
+  const itself = ownFullName(query, product);
+  query = wrapperWords(query);
+  const wrapName = wrapperWords(product.name);
+  if (product.name && wrapName !== product.name) product = { ...product, name: wrapName };
   const qt = queryTokens(query);
   if (!qt.length) return 0.5;
+  if (shrimpCocktailQuery(qt)) product = { ...product, name: shrimpCocktailName(product.name) };
+  if (qt[qt.length - 1] === 'cheese' && cheeseSearch(qt)) product = { ...product, name: cheeseVarietyName(product) };
   const nameNorm = normalize(`${product.brand || ''} ${product.name || ''}`);
   const nameTok = new Set(productTokens(`${product.brand || ''} ${product.name || ''}`));
   // Shoppers say "lunch meat"; labels say "Deli Fresh", "Sliced", "Lunchmeat", and aisles "Deli Meat". Omaha's
   // "turkey lunch meat" found nothing in the state x holiday audit.
   if (LUNCH_NAME_RE.test(normalize(product.name || '')) || LUNCH_CAT_RE.test(normalize(product.category || ''))) { nameTok.add('lunch'); nameTok.add('meat'); }
+  if (qt.includes('dumpling') && qt.includes('wrapper') && DUMPLING_WRAPPER_RE.test(nameNorm)) nameTok.add('dumpling');
   // A turkey that names no part but is sold as a bird is a whole one: Mariano's ad says "Jennie-O
   // Turkey, Frozen, Grade A" and "Butterball Turkey, Frozen, Grade A, 10 lb and up" (58¢ and 88¢/lb,
   // 13 Nov 2026), and scored 0.275 for "whole turkey" for want of the word (wholeBirdImplied).
@@ -776,7 +1009,10 @@ export function relevance(query, product, opts = {}) {
   const selfTok = new Set(productTokens(ownName));
   const brandTok = new Set(productTokens(product.brand || ''));
   const catTok = new Set(tokens(product.category || ''));
+  if (qt.includes('sparkling') && qt.includes('wine') && SPARKLING_AISLE_RE.test(normalize(product.category || ''))) { catTok.add('sparkling'); catTok.add('wine'); }
+  if (qt[qt.length - 1] === 'wine' && wineAisle(normalize(product.category || '').replace(/-/g, ' '), nameNorm)) nameTok.add('wine');
   if (CANNED_NAME_RE.test(nameNorm) || catTok.has('canned')) nameTok.add('canned');
+  if (qt.includes('soda') && SODA_AISLE_RE.test(normalize(product.category || ''))) nameTok.add('soda');
   // The diet a product claims, from its name or its maker, read in the matcher's own spelling.
   const dietText = tokens(`${product.brand || ''} ${product.name || ''}`).join(' ');
   const veganBrand = VEGAN_BRAND_RE.test(nameNorm);
@@ -811,6 +1047,7 @@ export function relevance(query, product, opts = {}) {
     const it = tokens(inc);
     if (it.length && !it.every((t) => nameTok.has(t) || catTok.has(t))) return 0;
   }
+  if (itself) return product.rank != null && product.total > 1 ? 1 - 0.15 * (product.rank / product.total) : 1;
 
   // A product the retailer itself filed under the exact phrase the shopper typed is the strongest
   // evidence in the record — stronger than the product name, which is a marketing string. Scoring
@@ -876,6 +1113,15 @@ export function relevance(query, product, opts = {}) {
     }
   }
   const allowed = new Set(qt.flatMap((q) => [...(QUERY_ALLOWS[q] || [])]));
+  if (head === 'pizza' && filedAsPizza(product)) for (const w of PIZZA_WORDS) allowed.add(w);
+  if (head === 'soda' && !qset.has('baking') && !/\bice cream\b/.test(nameNorm)) for (const w of SODA_WORDS) allowed.add(w);
+  // What a chocolate bar's own label calls it: "Hershey's Milk Chocolate XL, Candy Bar" and "Dove PROMISES Milk
+  // Chocolate Candy" scored 0.40 on 'candy', "Hershey's ... Snack Size, Candy Bag" 0.08.
+  if (chocolateSearch(qt)) for (const w of ['candy', 'snack', 'mini', 'bar', 'nugget']) allowed.add(w);
+  if (head === 'wine' && wineAisle(normalize(product.category || '').replace(/-/g, ' '), nameNorm)) allowed.add('crisp'); // "Franzia Crisp White"
+  if (shrimpCocktailQuery(qt)) for (const w of ['cooked', 'frozen', 'seasoned', 'fish']) allowed.add(w); // 'fish': ALDI's "Fremont Fish Market"
+  // Snack-size cheese is cheese where the store files it as one: "Tillamook Medium Cheddar Cheese Snack Portions" (Cheddar).
+  if (cheeseSearch(qt) && CHEESE_AISLE_NAME_RE.test(normalize(product.category || '')) && !cheeseDishAisle(normalize(product.category || ''))) allowed.add('snack');
   // A word of the maker's name describes the maker, when the store has filed the product under
   // exactly what was searched: every "Stew Leonard's ..." product scored 0.40 on 'stew', so the
   // chain had no ranked turkey, butter or heavy cream; "Hotel Bar" and "Danish Creamery" butter,
@@ -901,6 +1147,7 @@ export function relevance(query, product, opts = {}) {
       if (makersWord(w)) continue;
       if (wantsDiet && (ALT_BASE.has(w) || DIET_MEETS[w] || DIET_COMPANIONS.has(w))) continue; // "Plant Butter" is the vegan butter
       if (words[i - 1] === 'in' || words[i - 1] === 'with' || words[i - 2] === 'in') continue; // "tuna in oil", "with sauce"
+      if (PACKED_IN.has(w) && words.slice(Math.max(0, i - 5), i).includes('in')) continue; // "Pineapple Chunks in 100% Pineapple Juice"
       if (BENIGN_AFTER[w]?.has(words[i - 1])) continue; // "sweet cream butter" is plain butter
       if (BENIGN_BEFORE[w]?.has(words[i + 1])) continue; // "oyster mushrooms" are mushrooms
       if (TRAPS.has(w) || HEAD_TRAPS[head]?.has(w)) strong += 1;
@@ -936,7 +1183,8 @@ export function relevance(query, product, opts = {}) {
     mult *= Math.pow(0.4, Math.min(strong, 3)) * Math.pow(0.55, Math.min(alt, 2)) * Math.pow(0.58, Math.min(mild, 3)) * (flavor ? 0.5 : 1);
   } else {
     let traps = 0;
-    for (const w of new Set(words)) if (TRAPS.has(w) && !qset.has(w) && !allowed.has(w)) traps += 1;
+    // The neighbours count here too: No Yolks' "Enriched Macaroni Product" (Egg Noodles) are noodles.
+    for (const w of new Set(words.filter((x, i) => !BENIGN_AFTER[x]?.has(words[i - 1]) && !BENIGN_BEFORE[x]?.has(words[i + 1])))) if (TRAPS.has(w) && !qset.has(w) && !allowed.has(w)) traps += 1;
     mult *= Math.pow(0.6, Math.min(traps, 3));
   }
   // A vegan analogue of an animal food answers a search for it only when the shopper asked for one.
@@ -956,8 +1204,22 @@ export function relevance(query, product, opts = {}) {
   if (FRESH_FRUIT_RE.test(qt[qt.length - 1] || '')) {
     const q = normalize(query).replace(/-/g, ' ');
     const forms = nameNorm.match(new RegExp(PROCESSED_FORM_RE.source, 'g')) || [];
-    if (forms.length && !forms.some((f) => q.includes(f.replace(/-/g, ' ')))) mult *= 0.3;
+    // ...and "canned" asks for what a can holds: "canned peaches" refused Del Monte's in heavy syrup, "canned
+    // tomatoes" Hunt's Diced (0.26 each, 29 Dec 2026).
+    const canned = /\bcann?(?:ed|s)?\b/.test(q) && forms.every((f) => CAN_FORM_RE.test(f));
+    if (forms.length && !canned && !forms.some((f) => q.includes(f.replace(/-/g, ' ')))) mult *= 0.3;
   }
+  // ...nor is a can whose name does not say so: Albertsons' "Geisha Mandarin Oranges", 15 oz (Canned Oranges), was its
+  // "mandarins", and seven other stores answered with a can too. Only when the fruit alone is asked for: "crushed
+  // tomatoes" are a can, and "mandarin oranges" may be (the Lunar New Year run, 29 Dec 2026).
+  // ...nor is a frozen or dried one, which the aisle says when the name does not: Walmart's "Great Value Whole
+  // Strawberries", 64 oz (Frozen Strawberries), was Los Angeles's best. Without such an aisle, a berry sold "whole", or
+  // "sliced" by the two pounds, is the frozen bag (Whole Foods' Wyman's, 48 oz): fresh berries are not called whole.
+  // ...nor is anything else the store files away from its fresh produce: "Fanta Strawberry Soda", "Apple Turnover", an
+  // apple-red "Apple AirTag" and the avocado sponges all named the fruit and no other food.
+  if (bareFruit(qt) && ((product.category && !/^unclassifiable$/i.test(product.category) && !freshProduceAisle(product.category)) || FRUIT_IN_JUICE_RE.test(nameNorm) || frozenBerryName(head, nameNorm, product))) mult *= 0.3;
+  // ...nor is a bowl of several fruits: Tom Thumb's "Strawberry, Tangerine & Grape Bowl" (Mixed Fruits) was next once its frozen bags went.
+  if (bareFruit(qt) && MIXED_FRUIT_AISLE_RE.test(normalize(product.category || '')) && words.some((w) => FRESH_FRUIT_RE.test(w) && !qset.has(w))) mult *= 0.3;
   {
     const qstems = new Set(qt.map((w) => w.replace(/s$/, '')));
     const inQ = (w) => qstems.has(w.replace(/s$/, ''));
@@ -965,6 +1227,9 @@ export function relevance(query, product, opts = {}) {
     for (const p of compoundTokens().modifier) if (hasPhrase(words, p) && inQ(p[p.length - 1]) && !inQ(p[0])) { mult *= 0.2; break; }
     if (cranberrySauceQuery(qt)) for (const p of compoundTokens().cranberrySauce) if (hasPhrase(words, p) && !inQ(p[0])) { mult *= 0.2; break; }
   }
+  // Snacks flavoured with sour cream and onion answered "sour cream" at Trader Joe's and Seafood City (the Big
+  // Game list, 29 Dec 2026). Only when cream is the thing searched for: "sour cream chips" still finds them.
+  if (head === 'cream' && !qset.has('onion') && SOUR_CREAM_ONION_RE.test(nameNorm)) mult *= 0.2;
   // Another kind of bean is another bean: Goya's "Green Lima Beans", Asian Taste's "Green Mung Bean"
   // and "Nature's Black Bean Inside Green" answered "green beans" at H Mart and 99 Ranch (every cached
   // answer re-scored, 20 Nov 2026). Green beans only, where "green" also describes other beans: for any
@@ -980,6 +1245,34 @@ export function relevance(query, product, opts = {}) {
   // "Marzetti Glaze for Strawberries" is something to use WITH strawberries; it was Little Rock's best
   // "strawberries" (the state x holiday audit). Same for a dip for apples, a rub for ribs.
   if (head && !qset.has('for') && new RegExp(`\\bfor (?:[a-z]+ ){0,2}${head.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(words.join(' '))) mult *= 0.2;
+  if (qt.some((w) => SEAFOOD_WORDS.has(w)) && !qset.has('tomato') && !qt.some((w) => SEAFOOD_WORDS.has(w) && catTok.has(w)) && DRINK_AISLE_RE.test(normalize(product.category || '')) && !DRINK_AISLE_RE.test(normalize(query))) mult *= 0.2;
+  if (PACKING_HEADS.has(head) && packedIn(qNorm, normalize(ownName))) mult *= 0.3;
+  // One fruit's juice is not another's: Bashas' files Ocean Spray's "Cranberry Cider" under Apple Juice and Cider.
+  if (head === 'juice' && FRESH_FRUIT_RE.test(qt[0]) && !words.includes(qt[0]) && words.some((w) => w === 'cranberry' || FRESH_FRUIT_RE.test(w))) mult *= 0.3;
+  if (WINE_HEADS.has(head) && NOT_CHAMPAGNE_RE.test(nameNorm) && !NOT_CHAMPAGNE_RE.test(normalize(query))) mult *= 0.2;
+  if (sparklingQuery(qt) && WINE_COCKTAIL_RE.test(`${nameNorm} ${normalize(product.category || '').replace(/-/g, ' ')}`) && !WINE_COCKTAIL_RE.test(normalize(query))) mult *= 0.3;
+  {
+    const aisle = normalize(product.category || '');
+    if (WINE_HEADS.has(head) && !qset.has('rice') && WINE_FOOD_RE.test(nameNorm) && !WINE_FOOD_RE.test(normalize(query))) mult *= 0.2; // rice wine is bought to cook with
+    if (head === 'wine' && qset.has('white') && PINK_WHITE_RE.test(nameNorm) && !PINK_WHITE_RE.test(normalize(query))) mult *= 0.3;
+    if ((WINE_HEADS.has(head) || FRESH_FRUIT_RE.test(head) || PRODUCE_HEAD_RE.test(head) || chocolateSearch(qt)) && GOODS_AISLE_RE.test(aisle)) mult *= 0.15;
+    const whiteBar = qset.has('white') && /\bbaking bars?\b/.test(`${aisle} ${nameNorm}`); // Ghirardelli's and Baker's white chocolate is sold to bake with
+    if (chocolateSearch(qt) && !whiteBar && ((aisle && !CHOCOLATE_AISLE_RE.test(aisle)) || NOT_CHOCOLATE_NAME_RE.test(nameNorm))) mult *= 0.3;
+    if (steakSearch(qt)) {
+      if (FISH_STEAK_RE.test(nameNorm) || (FISH_STEAK_RE.test(aisle) && !/\b(?:beef|meats?)\b/.test(aisle)) || aisle === 'buffalo') mult *= 0.2;
+      if (STEAK_DISH_AISLE_RE.test(aisle)) mult *= 0.3;
+      // A whole loin and stew cubes are filed with the steaks: Costco's "Beef Loin Top Loin Whole (New York)".
+      if (!words.includes('steak') && /\b(?:whole|roast(?:ed)?|cubes)\b/.test(nameNorm)) mult *= 0.3;
+    }
+  }
+  // Cheese sliced for crackers, and Cracker Barrel's, are cheese, not crackers. Only when crackers are the
+  // thing searched for: "cracker barrel cheese" and "crackers and cheese" still find them.
+  if (head === 'cracker' && CRACKER_CHEESE_RE.test(nameNorm) && !CRACKER_CHEESE_RE.test(normalize(query))) mult *= 0.2;
+  // Cracker Jack is the popcorn: "Colby Jack Cheese Cracker Cuts" and "Cheez-It Cheddar Jack" have both words.
+  if (CRACKER_JACK_RE.test(normalize(query)) && !CRACKER_JACK_RE.test(nameNorm)) mult *= 0.2;
+  // A wrapper is not the food made with it: "Wei-Chuan Dumpling Wrapper" scored 0.88 for "dumplings", a wonton
+  // wrapper for "wontons", an egg roll wrapper for "egg rolls" (the Lunar New Year run, 29 Dec 2026).
+  if (!qset.has('wrapper') && WRAPPER_NAME_RE.test(words.join(' '))) mult *= 0.2;
   // Champagne grapes are grapes, not the champagne IMPLIES reads into the name.
   if (/\bchampagne grapes?\b/.test(nameNorm) && !/\bgrape/.test(normalize(query))) mult *= 0.2;
   // Fresh produce searches: a product naming a DIFFERENT produce item is a mix ("Chopped Cilantro & White
@@ -1001,10 +1294,23 @@ export function relevance(query, product, opts = {}) {
   // (the Thanksgiving core list).
   if ((FRESH_FRUIT_RE.test(head || '') || PRODUCE_HEAD_RE.test(head || '') || hasPhrase(qt, ['green', 'bean']))
     && PREPARED_AISLE_RE.test(normalize(product.category || '')) && !PREPARED_AISLE_RE.test(normalize(query))) mult *= 0.3;
+  // ...and so is a cheese search's: Seafood City's "Leslie's I Heart Cheese" (Other Snacks), 99 Ranch's "Pulmuone
+  // Mozzarella Cheese Topokki" (Frozen Asian Meals).
+  // The same for a variety: "Reese's Premium Cheddar Cheese Croutons" for "cheddar".
+  if (cheeseSearch(qt) && cheeseDishAisle(normalize(product.category || ''))) mult *= 0.3;
+  if (cheeseSearch(qt) && qt.some((w) => w !== 'jack' && CHEESE_VARIETIES.has(w) || w === 'pepper') && CHEESE_BLEND_AISLE_RE.test(normalize(product.category || ''))
+    && words.some((w) => w !== 'monterey' && CHEESE_VARIETIES.has(w) && !qset.has(w))) mult *= 0.3;
+  // Trader Joe's "Shredded Parmesan Cheese Alternative" is made of oil and starch, and costs the same by the ounce.
+  if (cheeseSearch(qt) && !wantsDiet && /\balternatives?\b/.test(nameNorm)) mult *= 0.3;
+  // Fresh mozzarella is the ball in water, not the block, the bag of shreds or the string cheese.
+  if (/\bfresh mozzarella\b/.test(normalize(query)) && !(FRESH_MOZZARELLA_RE.test(normalize(ownName)) && !DRY_MOZZARELLA_RE.test(normalize(ownName)))) mult *= 0.3;
   // A frozen vegetable is not the fresh one (frozen green beans are a fair "green beans"; frozen onions
   // are not "onions"): Walmart's "Great Value Pearl Onions", 12 ct in Frozen Onions, was Honolulu's
   // best onions at an estimated $0.33/lb, its weight guessed as twelve full-size onions.
   if (PRODUCE_HEAD_RE.test(head || '') && !FROZEN_RE.test(normalize(query)) && (FROZEN_RE.test(nameNorm) || FROZEN_RE.test(normalize(product.category || '')))) mult *= 0.3;
+  if (head === 'pizza' && (NOT_A_PIZZA_RE.test(nameNorm) || NOT_A_PIZZA_AISLE_RE.test(normalize(product.category || '')))
+    && !NOT_A_PIZZA_RE.test(normalize(query))) mult *= 0.2;
+  if (PRODUCE_HEAD_RE.test(head || '') && !FERMENTED_SEARCH_RE.test(normalize(query)) && (FERMENTED_RE.test(nameNorm) || FERMENTED_RE.test(normalize(product.category || '')))) mult *= 0.3;
   // "Garden Sweet Russet Potato" answered "sweet potatoes": another potato entirely.
   const wholePumpkinQuery = head === 'pumpkin' && !wantsPumpkinCan;
   if (wholePumpkinQuery && DECORATIVE_PUMPKIN_RE.test(nameNorm) && !DECORATIVE_PUMPKIN_RE.test(normalize(query))) mult *= 0.2;
@@ -1067,6 +1373,13 @@ export function relevance(query, product, opts = {}) {
   if (/\bjuice\b/.test(normalize(query)) && JUICE_IMPOSTOR_RE.test(nameNorm) && !WANTS_JUICE_DRINK_RE.test(normalize(query))) mult *= 0.3;
   if (BABY_PRODUCT_RE.test(nameNorm) && !WANTS_BABY_RE.test(normalize(query))) mult *= 0.2;
   if (head === 'tamale' && (CANDY_AISLE_RE.test(normalize(product.category || '')) || /\b(?:candy|candies|box)\b/.test(nameNorm)) && !CANDY_AISLE_RE.test(normalize(query))) mult *= 0.2;
+  // Bok choy's aisle also holds napa cabbage, on choy (water spinach) and saan choy: Fairway's "Napa Cabbage" ($1.10/lb)
+  // was Queens' best "bok choy", 45% under the cheapest real one (the Lunar New Year run, 29 Dec 2026).
+  if (hasPhrase(qt, ['bok', 'choy']) && !hasPhrase(words, ['bok', 'choy'])) mult *= 0.3;
+  if (qt.length === 1 && head === 'noodle' && !words.includes('noodle') && PASTA_SHAPE_RE.test(nameNorm)) mult *= 0.3;
+  // Crockery: Sam's "Over & Back Noodle Bowls with Chopsticks" (Bowls) answered "noodles".
+  // ...and Walmart's "Mainstays Cachet Stemless Glass" (Wine Glasses), 17 fl oz, was Queens' best "wine".
+  if (/^(?:bowls|plates|mugs|(?:(?:wine|champagne|beer|cocktail) )?glasses|bakeware|dinnerware)$/.test(normalize(product.category || '')) && !/\b(?:bowl|plate|mug|glass|dish|pan|flute|goblet|coupe|stemware|tumbler|decanter|carafe)/.test(normalize(query))) mult *= 0.15;
   // ...and the two words together: H Mart's "Nature's Wild Sweet Rice" is glutinous rice (Brooklyn).
   if (/\bwild rice\b/.test(normalize(query)) && !/\bwild rice\b/.test(nameNorm) && !/\b(?:blend|medley|mix|long grain)\b/.test(normalize(query))) mult *= 0.3;
   if (/\bwild rice\b/.test(normalize(query)) && WILD_RICE_BLEND_RE.test(nameNorm) && !WILD_RICE_BLEND_RE.test(normalize(query)) && !/\b(?:blend|medley|mix|long grain)\b/.test(normalize(query))) mult *= 0.3;

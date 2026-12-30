@@ -39,6 +39,8 @@ struct ParsedSize: Codable, Hashable {
     /// Set when a bag of celery hearts was read as one package: the count the listing stated
     /// ("4 each"). See `ProductFactory.celeryHeartsRx`.
     var heartsPack: String? = nil
+    /// Set when a loose avocado the store gives no size was read as one piece. See `ProductFactory.looseAvocadoRx`.
+    var loosePiece: Bool = false
     /// Set when a club's "N ct" butter was read as N boxes of the slug's weight
     /// (`ProductFactory.butterSticks`), and when its one stated pack was a whole number of them by
     /// the slug (`ProductFactory.clubButterPack`).
@@ -221,11 +223,24 @@ enum Units {
         return a >= b || gcd(a, b) > 1
     }
 
-    /// First size in `s` that is not a nutrition claim or pack notation (see matchSize in
-    /// shared/units.js). Capture groups as `Rx.match`.
+    /// Two numbers with no dash or "to" between them are a range only when they read as one: Martin's "YOUNG
+    /// TURKEY 10 16LB" is 10 to 16 lb, but in "Shrimp Ring 31-37 16 oz" the 37 closes a count grade (31 to 37
+    /// shrimp a pound) and in "1 0.5 gal" ("1 Half Gallon") the second number is the size. Meijer's ring read
+    /// as 37 oz and was withheld (the New Year's run, 29 Dec 2026). Port of notARange in shared/units.js.
+    private static let rangeWordRx = Rx("-|to")
+    private static let closesARangeRx = Rx("\\d\\s?-$")
+    private static func notARange(before: String, first: String, gap: String, second: String) -> Bool {
+        if rangeWordRx.test(gap) { return false }
+        return (parseNumber(second) ?? .nan) <= (parseNumber(first) ?? .nan) || closesARangeRx.test(before)
+    }
+
+    /// First size in `s` that is not a nutrition claim, pack notation or the end of a count grade (see
+    /// matchSize in shared/units.js). Capture groups as `Rx.match`.
     private static func matchSize(_ s: String) -> [String?]? {
         let ns = s as NSString
-        for m in sizeRx.re.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+        var from = 0
+        while let m = sizeRx.re.firstMatch(in: s, range: NSRange(location: from, length: ns.length - from)) {
+            from = m.range.location + m.range.length
             let groups: [String?] = (0..<m.numberOfRanges).map { i in
                 let r = m.range(at: i)
                 return r.location == NSNotFound ? nil : ns.substring(with: r)
@@ -233,6 +248,11 @@ enum Units {
             let after = ns.substring(from: m.range.location + m.range.length)
             if let u = lookup(groups[3]), u.dim == .weight, ["g", "gr", "gm", "gram", "grams", "mg"].contains(u.key), nutrientAfterRx.test(after) { continue }
             if packNotation(groups[1]) || packNotation(groups[2]) { continue }
+            if let first = groups[1], let second = groups[2] {
+                let r1 = m.range(at: 1), r2 = m.range(at: 2)
+                let gap = ns.substring(with: NSRange(location: r1.location + r1.length, length: r2.location - r1.location - r1.length))
+                if notARange(before: ns.substring(to: m.range.location), first: first, gap: gap, second: second) { from = r2.location; continue }
+            }
             return groups
         }
         return nil
@@ -253,7 +273,8 @@ enum Units {
     /// (22 Nov 2026). Mirrors parseSize in shared/units.js.
     private static let perWeightRx = Rx("^(?:1\\s+)?(?:priced\\s+)?per\\s+(lb|pound|kg)\\b")
     private static let slashLbRx = Rx("^(?:avg\\.?\\s*)?/\\s*lb$")
-    private static let eachRx = Rx("^(?:1\\s+)?each$|^ea\\.?$|^1\\s*ea\\.?$")
+    /// "1 avocado" is one avocado (Walmart's "Hass Large Avocado"); "1 onion" is Walmart's word for a bag of them.
+    private static let eachRx = Rx("^(?:1\\s+)?each$|^ea\\.?$|^1\\s*ea\\.?$|^1\\s+avocado$")
     private static let bareVolumeRx = Rx("^(?:qt|quart|pt|pint|gal|gallon)\\.?$")
     /// Any dash-joined (or "to"-joined) pair of plain numbers followed by a unit is a range,
     /// regardless of which side is larger: "10-15 oz" and "1.5-2 lb" are both one package.
@@ -526,6 +547,18 @@ enum Units {
     private static let breadGravyRx = Rx("\\b(?:grav(?:y|ies)|stuffing|croutons?|cornbread|rolls?|buns?)\\b")
     private static let pouredRx = Rx("\\b(?:sauces?|creamers?|syrups?)\\b")
 
+    /// What a food comes with is not what it is: "Cooked Shrimp With Cocktail Sauce, 12 oz" is 12 oz of shrimp,
+    /// and was read as 12 fl oz because of the sauce, so ACME's, Jewel's and Kroger's shrimp trays had no price
+    /// per pound (the New Year's run, 29 Dec 2026). The product's own name only, and after "and" only cocktail
+    /// sauce: "Soy Vay Teriyaki Marinade and Sauce" is poured. Port of withoutServedSauce in shared/units.js.
+    private static let servedWithSauceRx = Rx(",?\\s*(?:\\bwith\\b|\\bw\\/)\\s*(?:[\\w'-]+\\s+){0,3}?sauce\\b.*$|,?\\s*(?:\\band\\b|&)\\s*cocktail\\s+sauce\\b.*$")
+    private static let sauceItselfRx = Rx("\\b(?:sauces?|marinades?|dressings?|ketchup|catsup|mayo(?:nnaise)?)\\b")
+    private static func withoutServedSauce(_ name: String, _ ownName: String) -> String {
+        guard name.hasPrefix(ownName) else { return name }
+        let food = servedWithSauceRx.replace(ownName, with: "") + name.dropFirst(ownName.count)
+        return sauceItselfRx.test(food) ? name : food // a marinade, or anything in a sauce aisle, is the sauce
+    }
+
     static func looksLiquid(_ name: String) -> Bool {
         let n = packingMediumRx.replace(name, with: " ")
         if liquidRx.test(n) { return true }
@@ -533,12 +566,27 @@ enum Units {
         return containerRx.test(n) && drinkWithContainerRx.test(n)
     }
 
+    /// Salsa and sour cream are sold by net weight, whatever else the label or the aisle says: Trader Joe's files
+    /// its salsas under "Salsa & Hot Sauce", so every "12 Oz" jar was 12 fl oz (the Big Game list, 29 Dec 2026).
+    /// The product's own name only, not a hot sauce, a dip or a chili oil; a size in fluid ounces is left alone.
+    /// Port of spoonedSolid() in shared/units.js.
+    private static let salsaRx = Rx("\\b(?:salsas?|pico de gallo)\\b")
+    private static let notSalsaRx = Rx("\\b(?:sauces?|oil|picante|chamoy|soya|dressings?|marinades?|vinegar|juice)\\b")
+    private static let sourCreamRx = Rx("\\bsour cream\\b")
+    private static let notSourCreamRx = Rx("\\b(?:dips?|sauces?|dressings?|ranch)\\b")
+    private static func spoonedSolid(_ name: String, _ own: String) -> Bool {
+        if sourCreamRx.test(own) { return !notSourCreamRx.test(own) }
+        let aisle = name.hasPrefix(own) ? String(name.dropFirst(own.count)) : ""
+        return salsaRx.test(own) && !notSalsaRx.test(own) && (!notSalsaRx.test(aisle) || salsaRx.test(aisle))
+    }
+
     /// Stores often write "12 oz" for canned/bottled drinks when they mean fluid ounces.
     /// `name` is the label and aisle together; `ownName` the product's own name where they differ.
     static func coerceLiquid(_ size: ParsedSize?, name: String, ownName: String? = nil) -> ParsedSize? {
         guard var s = size, s.dim == .weight, !s.perWeight else { return size }
         guard ["oz", "ounce", "ounces", "onz"].contains(s.unit) else { return size }
-        guard looksLiquid(name) || ownNameCreamRx.test(ownName ?? name), !solidRx.test(name) else { return size }
+        if spoonedSolid(name, ownName ?? name) { return size }
+        guard looksLiquid(withoutServedSauce(name, ownName ?? name)) || ownNameCreamRx.test(ownName ?? name), !solidRx.test(name) else { return size }
         if breadGravyRx.test(name) && !pouredRx.test(ownName ?? name) { return size }
         s.dim = .volume
         s.unit = "floz"
@@ -555,8 +603,17 @@ enum Units {
     private static let cannedSolidRx = Rx("\\b(?:pumpkin|pie filling|cranberry sauce|jellied|cream of (?:mushroom|chicken|celery|potato)|green beans?|wax beans?|cut beans|yams?|sweet potato(?:es)?)\\b")
     private static let canSignalRx = Rx("\\b(?:canned|cans?|solid pack|condensed)\\b")
     private static let notCannedSolidRx = Rx("\\b(?:spice|latte|creamer|coffee|cold brew|energy|beer|ale|lager|hard|cocktails?|martini|vodka|rum|whiske?y|tequila|mule|spritz|sparkling|water|cartons?|juice|drinks?|beverages?|protein|smoothies?|shakes?|syrup|milk|soda|seltzer|kombucha|cider|wine|tea|oil|vinegar|broth|stock|nectar|pouch(?:es)?|baby|kefir|yog(?:h)?urt|ice cream|ice|frozen|eggnog|nog|bisque|lentils?|paint|acrylic|soap|lotion|cleanser|moisturi[sz]er|creme|candle|refill|pickled)\\b")
+    /// Shrimp from the shrimp case, stated in fluid ounces: Kroger's "Shrimp Cocktail" is "7 fl oz" where other
+    /// stores state "oz". The aisle must say shrimp (the tomato-and-shrimp drink is in Vegetable Juice).
+    private static let shrimpRx = Rx("\\bshrimps?\\b")
     static func coerceSolid(_ size: ParsedSize?, name: String, ownName: String? = nil) -> ParsedSize? {
         guard var s = size, s.dim == .volume, !s.perWeight, s.unit == "floz" else { return size }
+        let own = ownName ?? name
+        if shrimpRx.test(own), name.hasPrefix(own), shrimpRx.test(String(name.dropFirst(own.count))), !looksLiquid(withoutServedSauce(name, own)) {
+            s.dim = .weight
+            s.unit = "oz"
+            return s
+        }
         // A packing medium ("in Syrup") is not a drink: set aside before the test, as looksLiquid does.
         let all = packingMediumRx.replace(name, with: " ")
         guard cannedSolidRx.test(ownName ?? name), canSignalRx.test(all), !notCannedSolidRx.test(all) else { return size }
@@ -686,6 +743,18 @@ enum Units {
         let n = name.lowercased()
         guard turkeyRx.test(n), !notAWholeTurkeyRx.test(n) else { return false }
         return wholeBirdRx.test(n) || wholeTurkeyCategoryRx.test((category ?? "").lowercased())
+    }
+
+    /// A fresh produce aisle, by its own name: it ends in the fruit, vegetable or herb ("Hass Avocado", "Sweet
+    /// Potatoes", "Veggies"), and nothing in it says that was cooked, dried or put in a can. The stores share
+    /// Instacart's aisle names. "Pepper" alone is the spice. Port of freshProduceAisle in shared/units.js.
+    private static let produceAisleRx = Rx("(?:^| )(?:fruits?|vegetables?|veggies|produce|herbs?|[a-z]*berr(?:y|ies)|mandarin(?:e?s?|quat)|clementines?|tangerines?|tangelos?|satsumas?|bananas?|plantains?|apples?|oranges?|lemons?|limes?|grapefruits?|pomelos?|pummelos?|melogolds?|avocados?|mango(?:e?s)?|pears?|peach(?:es)?|nectarines?|plums?|apricots?|kiwis?|grapes?|cherr(?:y|ies)|pineapples?|[a-z]*melons?|papayas?|pomegranates?|figs?|dates|persimmons?|guavas?|coconuts?|dragonfruit|jackfruit|tomato(?:es)?|tomatoes on the vine|potato(?:es)?|yams?|onions?|shallots?|scallions?|leeks?|garlic|ginger|lemongrass|peppers|banana pepper|chil(?:es|is)|corn|carrots?|celery|cucumbers?|zucchini|squash(?:es)?|pumpkins?|eggplants?|artichokes?|asparagus|broccoli|broccolini|cauliflower|cabbages?|choy(?: sum)?|kale|spinach|lettuces?|[a-z]*greens|chards?|mushrooms?|beans?|peas|okra|beets?|turnips?|parsnips?|radish(?:es)?|rutabagas?|sprouts?|cilantro|parsley|basil|mint|dill|rosemary|thyme|sage|taro|root)$")
+    private static let processedAisleRx = Rx("\\b(?:canned|frozen|dried|dehydrated|pickled|prepared|boxed|packaged|minced|fried|baked|refried|roasted|crushed|sun|covered|candied|jelly|wheat|snacks?|nuts|curd)\\b")
+    private static let aisleJunkRx = Rx("[^a-z0-9]+", caseInsensitive: false)
+    static func freshProduceAisle(_ category: String?) -> Bool {
+        let folded = (category ?? "").lowercased().folding(options: [.diacriticInsensitive], locale: nil).replacingOccurrences(of: "&", with: " and ")
+        let c = aisleJunkRx.replace(folded, with: " ").trimmingCharacters(in: .whitespaces)
+        return produceAisleRx.test(c) && !processedAisleRx.test(c)
     }
 
     static func produceWeightLb(_ name: String) -> Double? {

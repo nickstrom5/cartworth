@@ -151,6 +151,7 @@ export async function launchBrowser() {
   // Give a slow runner longer, and kill the browser whenever the launch gives up.
   const giveUp = (reject, e) => {
     proc.kill('SIGKILL');
+    proc.stderr.destroy();
     fs.rmSync(profile, { recursive: true, force: true });
     reject(e);
   };
@@ -317,6 +318,9 @@ export async function launchBrowser() {
         r();
       }, 3000);
     });
+    // Chrome starts Google's updater now and then, and the updater inherits this pipe: on 29 Dec 2026 it held a finished
+    // suite open for ten minutes.
+    proc.stderr.destroy();
     fs.rmSync(profile, { recursive: true, force: true });
   };
   return { page, close };

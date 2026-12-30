@@ -278,7 +278,7 @@ const slugNamesNoProduct = (slugText) => {
   const rest = slugText.toLowerCase().replace(SLUG_HOUSE_BRAND_RE, '');
   return rest !== slugText.toLowerCase() && slugWords(rest).every((w) => SLUG_LABEL_WORDS.has(w));
 };
-const SLUG_SAME_THING = [[/\bsweet potato(?:es)?\b/, /\byams?\b/], [/\bcrusts?\b/, /\bshells?\b/]];
+const SLUG_SAME_THING = [[/\bsweet potato(?:es)?\b/, /\byams?\b/], [/\bcrusts?\b/, /\bshells?\b/], [/\bshrimps?\b/, /\bcamaron(?:es)?\b/]];
 export function slugProductConflict(name, url) {
   const m = String(url || '').match(/\/products\/\d+-([^?#/]+)/);
   if (!m) return null;
@@ -531,6 +531,10 @@ export function otherDimFromSlug(size, f, name, { soldByLb, sizeConflict, textSi
   const n = slugPieces(f.url);
   if (!n || n === size.count) return null;
   if ([countOf(textSize), countOf(nameSize)].some((c) => c > 1 && c !== n)) return null;
+  // Chips have no count: a number that the size line and the name both give as ounces is the ounces in the slug too.
+  // Calidad's "24 Ounce Bag" of tortilla chips under "...-tortilla-chips-24-ct" was shown "24 oz · 24 ct" (the Big
+  // Game list, 29 Dec 2026). Not rolls or tortillas: eight crescent rolls do weigh 8 oz.
+  if (CHIP_BAG_RE.test(name) && !BAGS_OF_CHIPS_RE.test(name) && [textSize, nameSize].every((t) => t?.dim === 'weight' && t.count === 1 && t.amount === n)) return null;
   if (new RegExp(`-${n}-(?:ea|each)(?=$|[-/])`, 'i').test(path) && (Math.abs(n - size.base) < 0.01 || Math.abs(n - (size.amount ?? -1)) < 0.01)) return null;
   return { dim: 'count', base: n, size: { dim: 'count', base: n, amount: n, unit: 'ct', count: 1 } };
 }
@@ -628,12 +632,38 @@ function statedPackages(name, url) {
 // of this shape in the cache is Sam's Member's Mark at four boxes (five listings, $2.57-$3.09/lb) or
 // BJ's Land O Lakes at three ($4.86-$5.10/lb). Measured 22 Nov 2026.
 const clubButterLine = (size, n, category) => BUTTER_CATEGORY_RE.test(String(category || '').trim()) && size.dim === 'weight' && size.base >= 15.5 && size.base <= 16.5 && n <= CLUB_BUTTER_BOXES_MAX;
+const SLUG_PACK_OF_RE = /(?:^|-)(\d{1,3})-(?:pk|packs?|pouch(?:es)?|cans?|bottles?)-(\d{1,2}(?:-\d{1,2})?)-(oz|fl-oz|g|ml)(?=-|$)/g;
+function slugPackAddsUp(url, n, size) {
+  for (const m of String(url || '').replace(/[?#].*$/, '').matchAll(SLUG_PACK_OF_RE)) {
+    const one = +m[1] === n ? parseSize(`${m[2].replace('-', '.')} ${m[3].replace('-', ' ')}`) : null;
+    if (one && one.base > 0 && one.base < size.base && Math.abs(n * one.base - size.base) <= 0.05 * size.base) return true;
+  }
+  return false;
+}
+// The name can say the same: "Fever-Tree Pineapple Ginger Beer Soda, 4-pack, 6.76oz Bottle", stated
+// "27.2 fl oz" with "4 x 27.2 fl oz", is four bottles of 6.76, and read as four of 27.2 it cost a quarter
+// of its price per gallon; Grocery Outlet's "7UP ..., 7.5 fl oz mini cans, 10 pack", "75 fl oz", a tenth
+// (the Big Game run, 29 Dec 2026).
+// Not the grams a label claims: "CLIF BAR … 11g Protein Energy Bars, 6 Pack" is six bars of 2.4 oz.
+const ONE_OF_THEM_RE = /(?<![\d.])(?!(?:[0-2]?\d|3[0-5])(?:\.\d+)?\s*-?\s*g\s+(?:of\s+)?(?:[a-z][\w-]*\s+){0,2}?(?:protein|fib(?:er|re)|sugars?|carbs?|fat|whole\s+grains?)\b)(\d*\.?\d+)\s*-?\s*(fl\.?\s*oz|oz|lbs?|g|ml|l)\b/gi;
+function namePackAddsUp(name, n, size) {
+  for (const m of String(name || '').matchAll(ONE_OF_THEM_RE)) {
+    const one = parseSize(`${m[1]} ${m[2]}`);
+    if (!one || !(one.base > 0) || one.base >= size.base || (one.dim !== size.dim && !/^oz$/i.test(m[2]))) continue;
+    if (Math.abs(n * one.base - size.base) <= 0.03 * size.base) return true;
+  }
+  return false;
+}
 export function listingPack(size, packText, { name = '', url = '', club = false, category = '' } = {}) {
   const m = PACK_TEXT_RE.exec(String(packText || ''));
   if (!m || !size || size.perWeight || size.count > 1 || (size.dim !== 'weight' && size.dim !== 'volume') || !(size.base > 0)) return null;
   const n = +m[1];
   const unit = parseSize(`${m[2]} ${m[3]}`);
   if (!(n >= 2) || !unit || unit.dim !== size.dim || Math.abs(unit.base - size.base) > 0.02 * size.base) return null;
+  // ...unless the slug weighs one of the n packages and they add up to the stated size, which is then the
+  // whole box: Natural Grocers' Schar Table Crackers, "7.4 oz" with "6 x 7.4 oz" and the slug
+  // "...-6-pack-1-2-oz", was $2.45/lb where the box is $14.68/lb (the New Year's run, 29 Dec 2026).
+  if (slugPackAddsUp(url, n, size) || namePackAddsUp(name, n, size)) return null;
   if (statedPackages(name, url).has(n) || (club && clubButterLine(size, n, category))) return { size: { ...size, base: Math.round(n * size.base * 10000) / 10000, count: n, packFromListing: true } };
   return { conflict: { text: formatSize(size), name: `${n} × ${formatSize(size)}` } };
 }
@@ -679,6 +709,12 @@ const ROLL_GOODS_RE = /\b(?:alumin(?:i)?um foil|foil|plastic wrap|cling wrap|wax
 const NOT_A_ROLL_RE = /\b(?:pans?|trays?|roasters?|containers?|lids?|liners?|bags?|sheets?|cups?|plates?|tins?|dish(?:es)?|board|foilware|racks?|burners?|tape|ducts?)\b/i;
 const LENGTH_OR_AREA_RE = /\d+(?:\.\d+)?\s*(?:sq\.?\s*ft\.?|sqft|square\s+f(?:ee|oo)t|ft\.?|feet|foot|yds?\.?|yards?)(?![a-z])|\d+(?:\.\d+)?\s*['\u2019]\s*L\b/i;
 
+// One bag of chips, not a box of small ones ("Variety Pack", "Multipack"), whose count is real (otherDimFromSlug).
+const CHIP_BAG_RE = /\bchips\b/i;
+const BAGS_OF_CHIPS_RE = /\b(?:variety|multi-?packs?|packs?|bags|singles|assort(?:ed|ment))\b/i;
+const AVOCADO_BAG_RE = /\bavocados\b|\bavocado bag\b/i;
+const LOOSE_AVOCADO_RE = /^(?:organic )?(?:small|medium|large|extra large) (?:organic )?(?:hass )?avocados?$/i;
+
 export function makeProduct(f) {
   const name = String(f.name || '').replace(/\s+/g, ' ').trim();
   const textSize = parseSize(f.sizeText);
@@ -687,6 +723,9 @@ export function makeProduct(f) {
   let size = applyUrlPack(chosen, f);
   // Four sticks of butter are a pound only when the retailer's slug says so too (butterSticks).
   const club = WAREHOUSE_CLUBS.has(f.storeId);
+  // Whole Foods gives a loose avocado no size at all: "Medium Hass Avocado", $0.69 (the Big Game list, 29 Dec 2026).
+  // We worked the one piece out from its name and price, so its size is 'derived', not stated by the store.
+  if (!size && f.storeId === 'wholefoods' && f.soldBy !== 'lb' && !f.sizeText && f.price <= PRODUCE_PIECE_MAX && LOOSE_AVOCADO_RE.test(name)) size = { ...parseSize('1 each'), loosePiece: true };
   const sticks = butterSticks(size, { name, category: f.category, url: f.url, club });
   if (sticks) size = sticks;
   // A club's butter stated as one pack under a slug that weighs several (clubButterPack).
@@ -733,7 +772,7 @@ export function makeProduct(f) {
   //   name     read out of the product name
   //   derived  a pack multiplication or reconciliation we worked out (settle*, URL pack)
   const sizeSource = soldByLb ? 'perLb' : !size ? null
-    : size.packFromUrl || size.packFromListing || size.sticks || size.heartsPack || size.clubBoxes || size.clubSlugPack || (chosen !== textSize && chosen !== nameSize) ? 'derived'
+    : size.packFromUrl || size.packFromListing || size.sticks || size.heartsPack || size.loosePiece || size.clubBoxes || size.clubSlugPack || (chosen !== textSize && chosen !== nameSize) ? 'derived'
     : chosen === textSize ? 'stated' : 'name';
 
   const price = round2(f.price);
@@ -795,6 +834,9 @@ export function makeProduct(f) {
   // under a plural name is one roll, and the price says which: Bashas' "Bolillos Rolls" at $0.49 and
   // every other single in the cache is $1.79 or less (the review of this change).
   if (!soldByLb && up.count && (!size || (size.dim === 'count' && size.base === 1)) && effective >= ROLL_BAG_MIN_PRICE && BREAD_PIECES_RE.test(name) && !nameSize && !NOT_BREAD_PIECES_RE.test(name)) delete up.count;
+  // Nor is a bag of avocados one avocado: BJ's "Hass Avocados", "each" at $8.89, was shown at $8.89 apiece (the Big
+  // Game list, 29 Dec 2026). A name in the plural, or one that says bag, above what a piece can cost.
+  if (!soldByLb && up.count && size?.dim === 'count' && size.base === 1 && effective > PRODUCE_PIECE_MAX && AVOCADO_BAG_RE.test(name) && /\bhass avocado/i.test(f.category || '')) { delete up.count; delete up.weight; }
   // A row stated in one dimension whose slug states the other is priced in that one too, but never
   // votes for the dimension (otherDimFromSlug).
   const other = effective > 0 ? otherDimFromSlug(size, f, name, { soldByLb, sizeConflict, textSize, nameSize }) : null;
